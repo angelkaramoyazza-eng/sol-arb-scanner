@@ -2,7 +2,12 @@ const SOL_MINT = "So11111111111111111111111111111111111111112";
 const ALCHEMY_RPC_URL = "https://solana-mainnet.g.alchemy.com/v2/alch_qfIjYC1reggo2pAnbWRtt";
 
 const els = {
-  connectWalletBtn: document.getElementById("connectWalletBtn"),
+  modeSelect: document.getElementById("modeSelect"),
+  modeSubtitle: document.getElementById("modeSubtitle"),
+  calcTitle: document.getElementById("calcTitle"),
+  netLabel: document.getElementById("netLabel"),
+  burnerPrivKey: document.getElementById("burnerPrivKey"),
+  loadWalletBtn: document.getElementById("loadWalletBtn"),
   walletAddress: document.getElementById("walletAddress"),
   walletHint: document.getElementById("walletHint"),
   mintInput: document.getElementById("mintInput"),
@@ -33,9 +38,34 @@ const els = {
 let scanTimer = null;
 let lastSimResult = null;
 let lastQuoteData = null;
-let connectedPubkey = null;
-let isRealMode = true; // Ubah ke true bila ingin mengaktifkan alur transaksi nyata lewat wallet
+let burnerKeypair = null; // Hanya hidup di RAM selama tab terbuka
 const mintDecimalsCache = new Map();
+
+const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+function decodeBase58(str) {
+  if (!str || typeof str !== "string") throw new Error("Private key kosong.");
+  const bytes = [0];
+  for (let i = 0; i < str.length; i++) {
+    const char = str[i];
+    const value = BASE58_ALPHABET.indexOf(char);
+    if (value === -1) throw new Error("Karakter Base58 tidak valid.");
+    let carry = value;
+    for (let j = 0; j < bytes.length; j++) {
+      carry += bytes[j] * 58;
+      bytes[j] = carry & 0xff;
+      carry >>= 8;
+    }
+    while (carry > 0) {
+      bytes.push(carry & 0xff);
+      carry >>= 8;
+    }
+  }
+  for (let i = 0; i < str.length && str[i] === "1"; i++) {
+    bytes.push(0);
+  }
+  return new Uint8Array(bytes.reverse());
+}
 
 function parseNum(el, fallback = 0) {
   if (!el) return fallback;
@@ -44,11 +74,24 @@ function parseNum(el, fallback = 0) {
   return Number.isFinite(num) ? num : fallback;
 }
 
-function getSolanaProvider() {
-  if (window.phantom?.solana?.isPhantom) return window.phantom.solana;
-  if (window.solflare?.isSolflare) return window.solflare;
-  if (window.solana) return window.solana;
-  return null;
+function isRealMode() {
+  return els.modeSelect && els.modeSelect.value === "real";
+}
+
+function updateModeUI() {
+  const real = isRealMode();
+  els.modeSubtitle.textContent = real
+    ? "Mode Real (1-Click Sign) • Output: SOL"
+    : "Mode Simulasi • Output: SOL";
+  els.calcTitle.textContent = real
+    ? "2. Kalkulator Net Profit (Real Quote)"
+    : "2. Kalkulator Net Profit (Simulasi)";
+  els.netLabel.textContent = real
+    ? "Estimasi Net Profit Arbitrase"
+    : "Estimasi Net Profit (Simulasi)";
+  els.simSellBtn.textContent = real
+    ? "SELL TOKEN KE SOL (1-CLICK REAL)"
+    : "SELL TOKEN KE SOL (MODE SIMULASI)";
 }
 
 async function rpcCall(method, params = []) {
@@ -68,6 +111,47 @@ async function rpcCall(method, params = []) {
   return json.result;
 }
 
+async function loadBurnerWallet() {
+  try {
+    if (!window.solanaWeb3) {
+      els.walletHint.textContent = "Library Solana Web3 belum termuat. Periksa koneksi internet lalu refresh.";
+      return;
+    }
+
+    const rawInput = els.burnerPrivKey.value.trim();
+    if (!rawInput) {
+      els.walletHint.textContent = "Tempel dulu private key wallet burner (Base58) sebelum klik Muat Wallet.";
+      return;
+    }
+
+    let secretBytes;
+    if (rawInput.startsWith("[")) {
+      const arr = JSON.parse(rawInput);
+      secretBytes = new Uint8Array(arr);
+    } else {
+      secretBytes = decodeBase58(rawInput);
+    }
+
+    const kp = window.solanaWeb3.Keypair.fromSecretKey(secretBytes);
+    burnerKeypair = kp;
+
+    // Kosongkan kotak input agar tidak terlihat di layar setelah dimuat ke RAM
+    els.burnerPrivKey.value = "";
+
+    const pubStr = kp.publicKey.toBase58();
+    els.walletAddress.textContent = `${pubStr.slice(0, 6)}...${pubStr.slice(-6)}`;
+    els.walletHint.textContent = "Wallet burner aktif di RAM browser. Siap 1-click sign tanpa pop-up.";
+
+    const balRes = await rpcCall("getBalance", [pubStr]);
+    const solBal = (balRes?.value || 0) / 1e9;
+    els.statusMessage.textContent = `Wallet burner dimuat (${pubStr.slice(0, 6)}...) • Saldo: ${solBal.toFixed(5)} SOL`;
+  } catch (err) {
+    burnerKeypair = null;
+    els.walletAddress.textContent = "Gagal memuat";
+    els.walletHint.textContent = `Format private key tidak valid: ${err?.message || "error"}`;
+  }
+}
+
 async function getTokenDecimals(mint) {
   if (mint === SOL_MINT) return 9;
   if (mintDecimalsCache.has(mint)) return mintDecimalsCache.get(mint);
@@ -79,45 +163,8 @@ async function getTokenDecimals(mint) {
       mintDecimalsCache.set(mint, dec);
       return dec;
     }
-  } catch (_) {
-    // Fallback ke 6 desimal bila RPC gagal membaca supply
-  }
+  } catch (_) {}
   return 6;
-}
-
-async function connectWallet() {
-  const provider = getSolanaProvider();
-  if (!provider) {
-    els.walletHint.textContent =
-      "Provider wallet tidak terdeteksi. Buka URL GitHub Pages ini langsung lewat browser bawaan aplikasi Phantom.";
-    return;
-  }
-
-  try {
-    const resp = await provider.connect();
-    const pubkey = resp?.publicKey?.toString() || provider.publicKey?.toString();
-    connectedPubkey = pubkey || null;
-
-    if (!connectedPubkey) {
-      els.walletHint.textContent = "Wallet terhubung tetapi public key tidak terbaca.";
-      return;
-    }
-
-    els.walletAddress.textContent = `${connectedPubkey.slice(0, 6)}...${connectedPubkey.slice(-6)}`;
-    els.walletHint.textContent = isRealMode
-      ? "Wallet Phantom terhubung • MODE REAL AKTIF (transaksi akan meminta tanda tangan)."
-      : "Wallet Phantom terhubung • MODE SIMULASI (belum mengirim transaksi asli).";
-
-    try {
-      const balRes = await rpcCall("getBalance", [connectedPubkey]);
-      const solBal = (balRes?.value || 0) / 1e9;
-      els.statusMessage.textContent = `Terhubung ke Alchemy RPC • Saldo Wallet: ${solBal.toFixed(4)} SOL`;
-    } catch (_) {
-      // Abaikan jika gagal cek saldo awal
-    }
-  } catch (err) {
-    els.walletHint.textContent = `Koneksi dibatalkan atau gagal: ${err?.message || "unknown error"}`;
-  }
 }
 
 async function fetchMarketQuoteSol(mint, amountTokens) {
@@ -145,9 +192,7 @@ async function fetchMarketQuoteSol(mint, amountTokens) {
         decimals,
       };
     }
-  } catch (_) {
-    // Fallback simulasi lokal bila jaringan/API gagal
-  }
+  } catch (_) {}
 
   const costBasis = Math.max(0.0001, parseNum(els.costBasisSol, 0.1));
   const jitter = (Math.random() - 0.45) * 0.025;
@@ -191,7 +236,7 @@ function calculateArbitrageSim(marketData) {
     amount: Math.max(0, parseNum(els.tokenAmount, 0)),
     bestSol,
     altSol,
-    bestRouteName: marketData.live ? `${marketData.sourceLabel} (Quote+Sim)` : "Pool A (Simulasi)",
+    bestRouteName: marketData.live ? `${marketData.sourceLabel} (Quote)` : "Pool A (Simulasi)",
     altRouteName: "Rute Pembanding (Simulasi)",
     spreadDiffSol,
     spreadDiffPct,
@@ -225,25 +270,21 @@ function renderSimulation(res) {
   els.netProfitSol.className = `net-value ${res.netProfitSol >= 0 ? "pos" : "neg"}`;
   els.netProfitPct.className = `net-pct ${res.netProfitPct >= 0 ? "pos" : "neg"}`;
 
-  if (els.simSellBtn) {
-    els.simSellBtn.textContent = isRealMode
-      ? "SELL TOKEN KE SOL (MODE REAL)"
-      : "SELL TOKEN KE SOL (MODE SIMULASI)";
-  }
+  updateModeUI();
 
   if (res.isReady) {
     els.signalBadge.textContent = "COCOK • SIAP SELL";
     els.signalBadge.className = "badge badge-ready";
     els.simSellBtn.disabled = false;
-    els.statusMessage.textContent = isRealMode
-      ? "Sinyal terpenuhi. Klik SELL (MODE REAL) untuk membuat & menandatangani transaksi di Phantom."
-      : "Net profit arbitrase melewati target minimum. Klik SELL (MODE SIMULASI) untuk mencatat uji coba.";
+    els.statusMessage.textContent = isRealMode()
+      ? "Sinyal terpenuhi. Klik SELL (1-CLICK REAL) untuk langsung menandatangani & kirim lewat RPC Alchemy."
+      : "Net profit melewati target minimum. Klik SELL (MODE SIMULASI) untuk mencatat uji coba.";
   } else {
     els.signalBadge.textContent = "BELUM COCOK";
     els.signalBadge.className = "badge badge-skip";
     els.simSellBtn.disabled = true;
     els.statusMessage.textContent =
-      "Net profit arbitrase masih di bawah target minimum atau termakan biaya transaksi.";
+      "Net profit masih di bawah target minimum atau termakan biaya transaksi.";
   }
 }
 
@@ -293,31 +334,25 @@ function uint8ArrayToBase64(bytes) {
   return btoa(binary);
 }
 
-async function executeRealSwapWithPhantom() {
-  const provider = getSolanaProvider();
-  if (!provider || !connectedPubkey) {
-    els.statusMessage.textContent = "Hubungkan wallet Phantom terlebih dahulu sebelum SELL di Mode Real.";
-    return;
+async function executeOneClickSwap() {
+  if (!burnerKeypair) {
+    throw new Error("Wallet burner belum dimuat. Paste private key dan klik Muat Wallet dulu.");
   }
   if (!lastQuoteData) {
-    els.statusMessage.textContent = "Belum ada quote Jupiter valid. Lakukan Scan terlebih dahulu.";
-    return;
+    throw new Error("Belum ada quote Jupiter valid. Klik Scan Sekali terlebih dahulu.");
   }
 
   const priorityFeeSol = Math.max(0, parseNum(els.priorityFeeSol, 0.0005));
-  const priorityUnitPriceMicroLamports = Math.max(
-    1000,
-    Math.round((priorityFeeSol * 1e9 * 1e6) / 200000)
-  );
+  const pubStr = burnerKeypair.publicKey.toBase58();
 
-  els.statusMessage.textContent = "Membuat transaksi swap via Jupiter & meminta tanda tangan Phantom...";
+  els.statusMessage.textContent = "Membangun transaksi & tanda tangan lokal di RAM...";
 
   const swapRes = await fetch("https://lite-api.jup.ag/swap/v1/swap", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       quoteResponse: lastQuoteData,
-      userPublicKey: connectedPubkey,
+      userPublicKey: pubStr,
       wrapAndUnwrapSol: true,
       dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: {
@@ -330,20 +365,20 @@ async function executeRealSwapWithPhantom() {
   });
 
   if (!swapRes.ok) {
-    throw new Error(`Gagal membuat swap tx (HTTP ${swapRes.status})`);
+    throw new Error(`Jupiter swap HTTP ${swapRes.status}`);
   }
 
   const swapJson = await swapRes.json();
   if (!swapJson.swapTransaction) {
-    throw new Error("Respons swapTransaction kosong dari Jupiter.");
+    throw new Error("Respons swapTransaction kosong.");
   }
 
+  // Decode VersionedTransaction & tanda tangani langsung di memori tanpa pop-up wallet
   const txBytes = base64ToUint8Array(swapJson.swapTransaction);
-  const signedTx = await provider.signTransaction({
-    serialize: () => txBytes,
-  });
+  const transaction = window.solanaWeb3.VersionedTransaction.deserialize(txBytes);
+  transaction.sign([burnerKeypair]);
 
-  const signedBytes = signedTx.serialize ? signedTx.serialize() : txBytes;
+  const signedBytes = transaction.serialize();
   const signedBase64 = uint8ArrayToBase64(signedBytes);
 
   const signature = await rpcCall("sendTransaction", [
@@ -361,7 +396,7 @@ async function executeRealSwapWithPhantom() {
 async function handleSellClick() {
   if (!lastSimResult) return;
 
-  if (!isRealMode) {
+  if (!isRealMode()) {
     const emptyEl = els.simLogList.querySelector(".log-empty");
     if (emptyEl) emptyEl.remove();
 
@@ -380,17 +415,18 @@ async function handleSellClick() {
       Net Arb: <b class="${lastSimResult.netProfitSol >= 0 ? "pos" : "neg"}">${
         lastSimResult.netProfitSol >= 0 ? "+" : ""
       }${lastSimResult.netProfitSol.toFixed(6)} SOL</b><br/>
-      Wallet: ${connectedPubkey ? "Terhubung" : "Simulasi tanpa wallet"} (Tidak ada transaksi on-chain)
+      Status: Simulasi lokal (Tidak ada transaksi on-chain)
     `;
 
     els.simLogList.prepend(li);
-    els.statusMessage.textContent = "Simulasi SELL tercatat di log. Tidak ada dana SOL asli yang terkirim.";
+    els.statusMessage.textContent = "Simulasi SELL tercatat di log.";
     return;
   }
 
   try {
     els.simSellBtn.disabled = true;
-    const txSig = await executeRealSwapWithPhantom();
+    const txSig = await executeOneClickSwap();
+
     const emptyEl = els.simLogList.querySelector(".log-empty");
     if (emptyEl) emptyEl.remove();
 
@@ -399,20 +435,23 @@ async function handleSellClick() {
     const li = document.createElement("li");
     li.className = "log-item";
     li.innerHTML = `
-      <strong>[${now}] REAL SELL → SOL (TERKIRIM)</strong><br/>
+      <strong>[${now}] REAL SELL 1-CLICK → SOL</strong><br/>
       Tx Hash: <code>${shortSig}</code><br/>
-      Est. Best Route: <b>${lastSimResult.bestSol.toFixed(6)} SOL</b>
+      Est. Terima: <b>${lastSimResult.bestSol.toFixed(6)} SOL</b>
     `;
     els.simLogList.prepend(li);
-    els.statusMessage.textContent = `Transaksi terkirim lewat Alchemy RPC! Sig: ${txSig}`;
+    els.statusMessage.textContent = `Terkirim instan via Alchemy! Hash: ${txSig}`;
   } catch (err) {
-    els.statusMessage.textContent = `Gagal eksekusi real: ${err?.message || "unknown error"}`;
+    els.statusMessage.textContent = `Gagal 1-Click Sell: ${err?.message || "unknown error"}`;
   } finally {
     if (lastSimResult?.isReady) els.simSellBtn.disabled = false;
   }
 }
 
-els.connectWalletBtn.addEventListener("click", connectWallet);
+els.modeSelect.addEventListener("change", updateModeUI);
+els.loadWalletBtn.addEventListener("click", loadBurnerWallet);
 els.scanOnceBtn.addEventListener("click", runScan);
 els.toggleScanBtn.addEventListener("click", toggleAutoScan);
 els.simSellBtn.addEventListener("click", handleSellClick);
+
+updateModeUI();
