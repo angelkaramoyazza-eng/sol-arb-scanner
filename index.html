@@ -1,1 +1,133 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SOL Arbitrage Scanner (Simulasi)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div>
+        <h1>SOL Arbitrage Scanner</h1>
+        <p class="subtitle">Mode Simulasi • Output: SOL</p>
+      </div>
+      <button id="connectWalletBtn" class="btn btn-secondary">Connect Wallet</button>
+    </header>
 
+    <section class="card">
+      <div class="wallet-status">
+        <span>Status Wallet:</span>
+        <strong id="walletAddress">Belum terhubung</strong>
+      </div>
+      <p class="hint" id="walletHint">Mendukung deteksi provider Phantom / Solflare di browser.</p>
+    </section>
+
+    <section class="card">
+      <h2>1. Parameter Scan & Jual ke SOL</h2>
+
+      <label for="mintInput">Token Mint Address (Solana)</label>
+      <input
+        id="mintInput"
+        type="text"
+        placeholder="Contoh: DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+      />
+
+      <div class="grid-2">
+        <div>
+          <label for="tokenAmount">Jumlah Token Dijual</label>
+          <input id="tokenAmount" type="number" step="any" value="1000" />
+        </div>
+        <div>
+          <label for="costBasisSol">Modal Acuan (SOL)</label>
+          <input id="costBasisSol" type="number" step="0.0001" value="0.10" />
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div>
+          <label for="slippagePct">Slippage (%)</label>
+          <input id="slippagePct" type="number" step="0.1" value="1.0" />
+        </div>
+        <div>
+          <label for="priorityFeeSol">Priority Fee (SOL)</label>
+          <input id="priorityFeeSol" type="number" step="0.0001" value="0.0005" />
+        </div>
+        <div>
+          <label for="minProfitSol">Target Min Net (SOL)</label>
+          <input id="minProfitSol" type="number" step="0.0001" value="0.003" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label for="scanIntervalSec">Interval Scan (Detik)</label>
+          <input id="scanIntervalSec" type="number" min="2" max="60" value="5" />
+        </div>
+        <div>
+          <label for="dexFeePct">Estimasi Fee DEX (%)</label>
+          <input id="dexFeePct" type="number" step="0.05" value="0.30" />
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button id="toggleScanBtn" class="btn btn-primary">Mulai Auto-Scan</button>
+        <button id="scanOnceBtn" class="btn btn-outline">Scan Sekali</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-top">
+        <h2>2. Kalkulator Net Profit (Simulasi)</h2>
+        <span id="signalBadge" class="badge badge-wait">MENUNGGU</span>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-box">
+          <span>Best Route (Est. SOL)</span>
+          <strong id="bestRouteSol">0.000000 SOL</strong>
+          <small id="bestRouteName">-</small>
+        </div>
+        <div class="stat-box">
+          <span>Alt / Ref Route (Est. SOL)</span>
+          <strong id="altRouteSol">0.000000 SOL</strong>
+          <small id="altRouteName">-</small>
+        </div>
+        <div class="stat-box">
+          <span>Spread Antar Rute</span>
+          <strong id="spreadPct">0.00%</strong>
+          <small id="spreadSol">0.000000 SOL</small>
+        </div>
+        <div class="stat-box">
+          <span>Estimasi Total Biaya</span>
+          <strong id="totalFeeSol">0.000000 SOL</strong>
+          <small>Slippage + DEX + Priority</small>
+        </div>
+      </div>
+
+      <div class="net-profit-box">
+        <div>
+          <span>Estimasi Net Profit (Simulasi)</span>
+          <div id="netProfitSol" class="net-value">0.000000 SOL</div>
+        </div>
+        <div id="netProfitPct" class="net-pct">0.00%</div>
+      </div>
+
+      <button id="simSellBtn" class="btn btn-sell" disabled>
+        SELL TOKEN KE SOL (MODE SIMULASI)
+      </button>
+      <p class="hint" id="statusMessage">Masukkan Mint Address lalu klik Scan Sekali atau Mulai Auto-Scan.</p>
+    </section>
+
+    <section class="card">
+      <h2>3. Log Simulasi Eksekusi Sell</h2>
+      <ul id="simLogList" class="log-list">
+        <li class="log-empty">Belum ada simulasi eksekusi Sell.</li>
+      </ul>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+            </html>
