@@ -33,6 +33,13 @@ let scanTimer = null;
 let lastSimResult = null;
 let connectedPubkey = null;
 
+function parseNum(el, fallback = 0) {
+  if (!el) return fallback;
+  const cleaned = String(el.value || "").replace(",", ".").trim();
+  const num = parseFloat(cleaned);
+  return Number.isFinite(num) ? num : fallback;
+}
+
 function getSolanaProvider() {
   if (window.phantom?.solana?.isPhantom) return window.phantom.solana;
   if (window.solflare?.isSolflare) return window.solflare;
@@ -62,7 +69,6 @@ async function connectWallet() {
   }
 }
 
-// Mengambil quote pasar jika tersedia, lalu membentuk pembanding rute simulasi
 async function fetchMarketQuoteSol(mint, amountTokens) {
   const rawAmount = Math.max(1, Math.floor(amountTokens * 1e6));
   const url = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${encodeURIComponent(
@@ -82,7 +88,7 @@ async function fetchMarketQuoteSol(mint, amountTokens) {
     // Fallback simulasi lokal bila jaringan/API diblokir atau mint belum terindeks
   }
 
-  const costBasis = Math.max(0.0001, Number(els.costBasisSol.value) || 0.1);
+  const costBasis = Math.max(0.0001, parseNum(els.costBasisSol, 0.1));
   const jitter = (Math.random() - 0.45) * 0.025;
   return {
     baseSol: Math.max(0.0001, costBasis * (1 + jitter)),
@@ -92,38 +98,41 @@ async function fetchMarketQuoteSol(mint, amountTokens) {
 }
 
 function calculateArbitrageSim(marketData) {
-  const costBasis = Math.max(0.0001, Number(els.costBasisSol.value) || 0.1);
-  const slippagePct = Math.max(0, Number(els.slippagePct.value) || 0);
-  const priorityFeeSol = Math.max(0, Number(els.priorityFeeSol.value) || 0);
-  const dexFeePct = Math.max(0, Number(els.dexFeePct.value) || 0);
-  const minProfitSol = Number(els.minProfitSol.value) || 0;
+  const slippagePct = Math.max(0, parseNum(els.slippagePct, 1.0));
+  const priorityFeeSol = Math.max(0, parseNum(els.priorityFeeSol, 0.0005));
+  const dexFeePct = Math.max(0, parseNum(els.dexFeePct, 0.3));
+  const minProfitSol = parseNum(els.minProfitSol, 0.003);
 
-  // Simulasi variasi selisih antar rute untuk memantau celah arbitrase
-  const spreadFactorA = 1 + (Math.random() * 0.03 - 0.008);
-  const spreadFactorB = 1 + (Math.random() * 0.02 - 0.012);
+  // Simulasi selisih antar rute di sekitar quote pasar
+  const factorA = 1 + (Math.random() * 0.035 - 0.01);
+  const factorB = 1 + (Math.random() * 0.025 - 0.012);
 
-  const bestSol = Math.max(0, marketData.baseSol * spreadFactorA);
-  const altSol = Math.max(0, marketData.baseSol * spreadFactorB);
+  const rawA = Math.max(0.000001, marketData.baseSol * factorA);
+  const rawB = Math.max(0.000001, marketData.baseSol * factorB);
+
+  const bestSol = Math.max(rawA, rawB);
+  const altSol = Math.min(rawA, rawB);
 
   const spreadDiffSol = bestSol - altSol;
   const spreadDiffPct = altSol > 0 ? (spreadDiffSol / altSol) * 100 : 0;
 
+  // Estimasi biaya dihitung dari nilai posisi (bestSol) + priority fee
   const estSlippageSol = bestSol * (slippagePct / 100);
   const estDexFeeSol = bestSol * (dexFeePct / 100);
   const totalFeeSol = estSlippageSol + estDexFeeSol + priorityFeeSol;
 
-  const netProfitSol = bestSol - costBasis - totalFeeSol;
-  const netProfitPct = costBasis > 0 ? (netProfitSol / costBasis) * 100 : 0;
+  // Net profit arbitrase = selisih antar rute dikurangi estimasi biaya
+  const netProfitSol = spreadDiffSol - totalFeeSol;
+  const netProfitPct = altSol > 0 ? (netProfitSol / altSol) * 100 : 0;
   const isReady = netProfitSol >= minProfitSol;
 
   return {
     mint: els.mintInput.value.trim(),
-    amount: Number(els.tokenAmount.value) || 0,
-    costBasis,
+    amount: Math.max(0, parseNum(els.tokenAmount, 0)),
     bestSol,
     altSol,
-    bestRouteName: marketData.live ? `${marketData.sourceLabel} (Best)` : "DEX Pool A (Sim)",
-    altRouteName: marketData.live ? "Secondary Route (Sim)" : "DEX Pool B (Sim)",
+    bestRouteName: marketData.live ? `${marketData.sourceLabel} (Quote+Sim)` : "Pool A (Simulasi)",
+    altRouteName: "Rute Pembanding (Simulasi)",
     spreadDiffSol,
     spreadDiffPct,
     totalFeeSol,
@@ -158,12 +167,14 @@ function renderSimulation(res) {
     els.signalBadge.textContent = "COCOK • SIAP SELL";
     els.signalBadge.className = "badge badge-ready";
     els.simSellBtn.disabled = false;
-    els.statusMessage.textContent = "Net profit melewati target minimum. Klik SELL (MODE SIMULASI) untuk mencatat eksekusi uji coba.";
+    els.statusMessage.textContent =
+      "Net profit arbitrase melewati target minimum. Klik SELL (MODE SIMULASI) untuk mencatat uji coba.";
   } else {
     els.signalBadge.textContent = "BELUM COCOK";
     els.signalBadge.className = "badge badge-skip";
     els.simSellBtn.disabled = true;
-    els.statusMessage.textContent = "Net profit masih di bawah target minimum yang kamu atur.";
+    els.statusMessage.textContent =
+      "Net profit arbitrase masih di bawah target minimum atau termakan biaya transaksi.";
   }
 }
 
@@ -174,7 +185,7 @@ async function runScan() {
     return;
   }
 
-  const amount = Math.max(0, Number(els.tokenAmount.value) || 0);
+  const amount = Math.max(0, parseNum(els.tokenAmount, 0));
   const marketData = await fetchMarketQuoteSol(mint, amount);
   const result = calculateArbitrageSim(marketData);
   renderSimulation(result);
@@ -189,7 +200,7 @@ function toggleAutoScan() {
     return;
   }
 
-  const sec = Math.max(2, Number(els.scanIntervalSec.value) || 5);
+  const sec = Math.max(2, Math.floor(parseNum(els.scanIntervalSec, 5)));
   els.toggleScanBtn.textContent = "Stop Auto-Scan";
   runScan();
   scanTimer = setInterval(runScan, sec * 1000);
@@ -212,8 +223,8 @@ function simulateSellExecution() {
   li.innerHTML = `
     <strong>[${now}] SIMULASI SELL → SOL</strong><br/>
     Mint: <code>${shortMint}</code> | Qty: ${lastSimResult.amount}<br/>
-    Est. Terima: <b>${lastSimResult.bestSol.toFixed(6)} SOL</b> |
-    Net: <b class="${lastSimResult.netProfitSol >= 0 ? "pos" : "neg"}">${
+    Best Route: <b>${lastSimResult.bestSol.toFixed(6)} SOL</b> |
+    Net Arb: <b class="${lastSimResult.netProfitSol >= 0 ? "pos" : "neg"}">${
       lastSimResult.netProfitSol >= 0 ? "+" : ""
     }${lastSimResult.netProfitSol.toFixed(6)} SOL</b><br/>
     Wallet: ${connectedPubkey ? "Terhubung" : "Simulasi tanpa wallet"} (Tidak ada transaksi on-chain)
