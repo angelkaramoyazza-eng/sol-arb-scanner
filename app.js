@@ -34,7 +34,7 @@ let scanTimer = null;
 let lastSimResult = null;
 let lastQuoteData = null;
 let connectedPubkey = null;
-let isRealMode = false; // Ubah ke true bila ingin mengaktifkan alur transaksi nyata lewat wallet
+let isRealMode = true; // Ubah ke true bila ingin mengaktifkan alur transaksi nyata lewat wallet
 const mintDecimalsCache = new Map();
 
 function parseNum(el, fallback = 0) {
