@@ -1,6 +1,7 @@
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const ALCHEMY_RPC_URL = "https://solana-mainnet.g.alchemy.com/v2/alch_qfIjYC1reggo2pAnbWRtt";
+const AUTO_CHECK_MS = 2000;
 
 const STORAGE_KEYS = {
   buy: "sth_buy_setting_v1",
@@ -60,6 +61,9 @@ const els = {
 let walletProvider = null;
 let connectedPubkey = null;
 let burnerKeypair = null;
+let autoCheckTimer = null;
+let isCheckingActive = false;
+let currentViewId = "view-home";
 const decimalsCache = new Map();
 
 function loadObjStorage(key, fallback) {
@@ -109,14 +113,41 @@ function shortAddr(addr) {
   return `${addr.slice(0, 4)}...${addr.slice(-4)}`;
 }
 
+function stopAutoCheck() {
+  if (autoCheckTimer) {
+    clearInterval(autoCheckTimer);
+    autoCheckTimer = null;
+  }
+}
+
+function startAutoCheckIfEligible() {
+  stopAutoCheck();
+  if (document.hidden) return;
+  if (!activeTokens.length) return;
+
+  autoCheckTimer = setInterval(() => {
+    if (!document.hidden && activeTokens.length) {
+      runActivePriceCheck(true);
+    }
+  }, AUTO_CHECK_MS);
+}
+
 function switchView(targetId) {
   if (!targetId) return;
+  currentViewId = targetId;
   document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
   const target = document.getElementById(targetId);
   if (target) target.classList.add("active");
-  if (targetId === "view-active") renderActiveTokens();
-  if (targetId === "view-history") renderHistory();
-  if (targetId === "view-account") refreshSolBalance();
+
+  if (targetId === "view-active") {
+    renderActiveTokens();
+    runActivePriceCheck(false);
+  } else if (targetId === "view-history") {
+    renderHistory();
+  } else if (targetId === "view-account") {
+    refreshSolBalance();
+  }
+  startAutoCheckIfEligible();
 }
 
 function getActivePublicKeyStr() {
@@ -175,8 +206,8 @@ function bytesToB64(bytes) {
   let bin = "";
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin);
-}
-async function connectWalletProvider() {
+      }
+    async function connectWalletProvider() {
   const prov = getProvider();
   if (!prov) {
     setStatus("Provider wallet tidak terdeteksi. Muat burner key di menu 1 atau buka di browser wallet.");
@@ -376,6 +407,7 @@ async function handleQuickBuy() {
     });
     saveState();
     renderMenuCounts();
+    startAutoCheckIfEligible();
     await refreshSolBalance();
     setStatus(`BUY sukses! Tx: ${shortAddr(sig)}`);
   } catch (err) {
@@ -413,8 +445,9 @@ async function executeSellPosition(pos, reason = "Manual") {
 
   saveState();
   renderMenuCounts();
-  renderActiveTokens();
-  renderHistory();
+  if (currentViewId === "view-active") renderActiveTokens();
+  if (currentViewId === "view-history") renderHistory();
+  startAutoCheckIfEligible();
   await refreshSolBalance();
   return { sig, receivedSol };
 }
@@ -437,13 +470,18 @@ async function handleSellAll() {
   }
 }
 
-async function handleRefreshActive() {
+async function runActivePriceCheck(isAuto = false) {
+  if (isCheckingActive) return;
   if (!activeTokens.length) {
-    renderActiveTokens();
-    setStatus("Belum ada token aktif.");
+    if (currentViewId === "view-active") renderActiveTokens();
+    if (!isAuto) setStatus("Belum ada token aktif.");
     return;
   }
-  setStatus("Mengecek harga terbaru & kondisi TP/SL...");
+
+  isCheckingActive = true;
+  if (!isAuto) setStatus("Mengecek harga terbaru & kondisi TP/SL...");
+
+  let triggeredReason = null;
   for (const pos of [...activeTokens]) {
     try {
       const rawAmt = Math.max(1, Math.floor(pos.amountTokens * Math.pow(10, pos.decimals)));
@@ -454,15 +492,29 @@ async function handleRefreshActive() {
       const pnlPct = pos.entrySol > 0 ? ((estSol - pos.entrySol) / pos.entrySol) * 100 : 0;
       if (pnlPct >= sellSetting.tpPct) {
         await executeSellPosition(pos, "TP");
+        triggeredReason = "TP";
       } else if (pnlPct <= -Math.abs(sellSetting.slPct)) {
         await executeSellPosition(pos, "SL");
+        triggeredReason = "SL";
       }
     } catch (_) {}
   }
+
   saveState();
-  renderActiveTokens();
   renderMenuCounts();
-  setStatus("Cek harga Token Aktif selesai.");
+  if (currentViewId === "view-active") renderActiveTokens();
+  startAutoCheckIfEligible();
+  isCheckingActive = false;
+
+  if (triggeredReason) {
+    setStatus(`Auto-Sell ${triggeredReason} tereksekusi!`);
+  } else if (!isAuto) {
+    setStatus("Cek harga Token Aktif selesai.");
+  }
+}
+
+async function handleRefreshActive() {
+  await runActivePriceCheck(false);
 }
 
 async function handleReclaimRent() {
@@ -635,6 +687,14 @@ function hydrateInputs() {
   if (els.sellSlippageBps) els.sellSlippageBps.value = sellSetting.slippageBps;
 }
 
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    stopAutoCheck();
+  } else {
+    startAutoCheckIfEligible();
+  }
+});
+
 document.querySelectorAll("[data-target]").forEach((el) => {
   el.addEventListener("click", () => switchView(el.dataset.target));
 });
@@ -681,4 +741,5 @@ els.clearHistoryBtn?.addEventListener("click", () => {
 hydrateInputs();
 renderMenuCounts();
 updateAccountUI();
+startAutoCheckIfEligible();
 setStatus("Siap. Buka menu 1 untuk muat burner key (1-Click tanpa pop-up).");
