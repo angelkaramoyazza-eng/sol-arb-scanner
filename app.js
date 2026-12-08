@@ -1,56 +1,153 @@
 const SOL_MINT = "So11111111111111111111111111111111111111112";
+const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const ALCHEMY_RPC_URL = "https://solana-mainnet.g.alchemy.com/v2/alch_qfIjYC1reggo2pAnbWRtt";
 
-const els = {
-  modeSelect: document.getElementById("modeSelect"),
-  modeSubtitle: document.getElementById("modeSubtitle"),
-  calcTitle: document.getElementById("calcTitle"),
-  netLabel: document.getElementById("netLabel"),
-  burnerPrivKey: document.getElementById("burnerPrivKey"),
-  loadWalletBtn: document.getElementById("loadWalletBtn"),
-  walletAddress: document.getElementById("walletAddress"),
-  walletHint: document.getElementById("walletHint"),
-  mintInput: document.getElementById("mintInput"),
-  tokenAmount: document.getElementById("tokenAmount"),
-  costBasisSol: document.getElementById("costBasisSol"),
-  slippagePct: document.getElementById("slippagePct"),
-  priorityFeeSol: document.getElementById("priorityFeeSol"),
-  minProfitSol: document.getElementById("minProfitSol"),
-  scanIntervalSec: document.getElementById("scanIntervalSec"),
-  dexFeePct: document.getElementById("dexFeePct"),
-  toggleScanBtn: document.getElementById("toggleScanBtn"),
-  scanOnceBtn: document.getElementById("scanOnceBtn"),
-  signalBadge: document.getElementById("signalBadge"),
-  bestRouteSol: document.getElementById("bestRouteSol"),
-  bestRouteName: document.getElementById("bestRouteName"),
-  altRouteSol: document.getElementById("altRouteSol"),
-  altRouteName: document.getElementById("altRouteName"),
-  spreadPct: document.getElementById("spreadPct"),
-  spreadSol: document.getElementById("spreadSol"),
-  totalFeeSol: document.getElementById("totalFeeSol"),
-  netProfitSol: document.getElementById("netProfitSol"),
-  netProfitPct: document.getElementById("netProfitPct"),
-  simSellBtn: document.getElementById("simSellBtn"),
-  statusMessage: document.getElementById("statusMessage"),
-  simLogList: document.getElementById("simLogList"),
+const STORAGE_KEYS = {
+  buy: "sth_buy_setting_v1",
+  sell: "sth_sell_setting_v1",
+  active: "sth_active_tokens_v1",
+  history: "sth_history_v1",
 };
 
-let scanTimer = null;
-let lastSimResult = null;
-let lastQuoteData = null;
-let burnerKeypair = null; // Hanya hidup di RAM selama tab terbuka
-const mintDecimalsCache = new Map();
+const defaultBuySetting = {
+  amountSol: 0.01,
+  slippageBps: 1000,
+  prioritySol: 0.0005,
+};
 
-const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const defaultSellSetting = {
+  portionPct: 100,
+  tpPct: 50,
+  slPct: 20,
+  slippageBps: 1000,
+};
 
+const els = {
+  topSolBalance: document.getElementById("topSolBalance"),
+  topWalletBtn: document.getElementById("topWalletBtn"),
+  quickMintInput: document.getElementById("quickMintInput"),
+  infoTokenBtn: document.getElementById("infoTokenBtn"),
+  tokenInfoBox: document.getElementById("tokenInfoBox"),
+  quickBuyBtn: document.getElementById("quickBuyBtn"),
+  menuActiveTitle: document.getElementById("menuActiveTitle"),
+  menuActiveDesc: document.getElementById("menuActiveDesc"),
+  menuHistoryDesc: document.getElementById("menuHistoryDesc"),
+  accStatusText: document.getElementById("accStatusText"),
+  accPubkeyText: document.getElementById("accPubkeyText"),
+  accSolText: document.getElementById("accSolText"),
+  connectProviderBtn: document.getElementById("connectProviderBtn"),
+  refreshBalanceBtn: document.getElementById("refreshBalanceBtn"),
+  burnerKeyInput: document.getElementById("burnerKeyInput"),
+  loadBurnerBtn: document.getElementById("loadBurnerBtn"),
+  reclaimRentBtn: document.getElementById("reclaimRentBtn"),
+  buyAmountSol: document.getElementById("buyAmountSol"),
+  buySlippageBps: document.getElementById("buySlippageBps"),
+  buyPrioritySol: document.getElementById("buyPrioritySol"),
+  saveBuySettingBtn: document.getElementById("saveBuySettingBtn"),
+  sellPortionPct: document.getElementById("sellPortionPct"),
+  takeProfitPct: document.getElementById("takeProfitPct"),
+  stopLossPct: document.getElementById("stopLossPct"),
+  sellSlippageBps: document.getElementById("sellSlippageBps"),
+  saveSellSettingBtn: document.getElementById("saveSellSettingBtn"),
+  sellAllBtn: document.getElementById("sellAllBtn"),
+  refreshActiveBtn: document.getElementById("refreshActiveBtn"),
+  activeTokensContainer: document.getElementById("activeTokensContainer"),
+  clearHistoryBtn: document.getElementById("clearHistoryBtn"),
+  historyContainer: document.getElementById("historyContainer"),
+  statusBanner: document.getElementById("statusBanner"),
+};
+
+let walletProvider = null;
+let connectedPubkey = null;
+let burnerKeypair = null;
+let inspectedToken = null;
+const decimalsCache = new Map();
+
+let buySetting = loadJson(STORAGE_KEYS.buy, defaultBuySetting);
+let sellSetting = loadJson(STORAGE_KEYS.sell, defaultSellSetting);
+let activeTokens = loadArrayJson(STORAGE_KEYS.active);
+let soldHistory = loadArrayJson(STORAGE_KEYS.history);
+
+function loadJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function loadArrayJson(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveState() {
+  localStorage.setItem(STORAGE_KEYS.buy, JSON.stringify(buySetting));
+  localStorage.setItem(STORAGE_KEYS.sell, JSON.stringify(sellSetting));
+  localStorage.setItem(STORAGE_KEYS.active, JSON.stringify(activeTokens));
+  localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(soldHistory));
+}
+
+function setStatus(msg) {
+  if (els.statusBanner) els.statusBanner.textContent = msg;
+}
+
+function parseNum(val, fallback = 0) {
+  const n = parseFloat(String(val ?? "").replace(",", ".").trim());
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function shortAddr(addr) {
+  if (!addr || addr.length < 10) return addr || "-";
+  return `${addr.slice(0, 4)}...${addr.slice(-4)}`;
+}
+
+function switchView(targetId) {
+  document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+  const target = document.getElementById(targetId);
+  if (target) target.classList.add("active");
+  if (targetId === "view-active") renderActiveTokens();
+  if (targetId === "view-history") renderHistory();
+  if (targetId === "view-account") refreshSolBalance();
+}
+
+function getActivePublicKeyStr() {
+  if (burnerKeypair) return burnerKeypair.publicKey.toBase58();
+  return connectedPubkey;
+}
+
+function getProvider() {
+  if (window.phantom?.solana?.isPhantom) return window.phantom.solana;
+  if (window.solflare?.isSolflare) return window.solflare;
+  if (window.solana) return window.solana;
+  return null;
+}
+
+async function rpcCall(method, params = []) {
+  const res = await fetch(ALCHEMY_RPC_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: Date.now(), method, params }),
+  });
+  if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
+  const data = await res.json();
+  if (data.error) throw new Error(data.error.message || "RPC error");
+  return data.result;
+}
+
+const BASE58_CHARS = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 function decodeBase58(str) {
-  if (!str || typeof str !== "string") throw new Error("Private key kosong.");
   const bytes = [0];
   for (let i = 0; i < str.length; i++) {
-    const char = str[i];
-    const value = BASE58_ALPHABET.indexOf(char);
-    if (value === -1) throw new Error("Karakter Base58 tidak valid.");
-    let carry = value;
+    const idx = BASE58_CHARS.indexOf(str[i]);
+    if (idx === -1) throw new Error("Karakter Base58 tidak valid");
+    let carry = idx;
     for (let j = 0; j < bytes.length; j++) {
       carry += bytes[j] * 58;
       bytes[j] = carry & 0xff;
@@ -61,298 +158,124 @@ function decodeBase58(str) {
       carry >>= 8;
     }
   }
-  for (let i = 0; i < str.length && str[i] === "1"; i++) {
-    bytes.push(0);
-  }
+  for (let i = 0; i < str.length && str[i] === "1"; i++) bytes.push(0);
   return new Uint8Array(bytes.reverse());
 }
 
-function parseNum(el, fallback = 0) {
-  if (!el) return fallback;
-  const cleaned = String(el.value || "").replace(",", ".").trim();
-  const num = parseFloat(cleaned);
-  return Number.isFinite(num) ? num : fallback;
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
-function isRealMode() {
-  return els.modeSelect && els.modeSelect.value === "real";
+function bytesToB64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
 }
 
-function updateModeUI() {
-  const real = isRealMode();
-  els.modeSubtitle.textContent = real
-    ? "Mode Real (1-Click Sign) • Output: SOL"
-    : "Mode Simulasi • Output: SOL";
-  els.calcTitle.textContent = real
-    ? "2. Kalkulator Net Profit (Real Quote)"
-    : "2. Kalkulator Net Profit (Simulasi)";
-  els.netLabel.textContent = real
-    ? "Estimasi Net Profit Arbitrase"
-    : "Estimasi Net Profit (Simulasi)";
-  els.simSellBtn.textContent = real
-    ? "SELL TOKEN KE SOL (1-CLICK REAL)"
-    : "SELL TOKEN KE SOL (MODE SIMULASI)";
-}
-
-async function rpcCall(method, params = []) {
-  const res = await fetch(ALCHEMY_RPC_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: Date.now(),
-      method,
-      params,
-    }),
-  });
-  if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
-  const json = await res.json();
-  if (json.error) throw new Error(json.error.message || "RPC Error");
-  return json.result;
-}
-
-async function loadBurnerWallet() {
+async function connectWalletProvider() {
+  const prov = getProvider();
+  if (!prov) {
+    setStatus("Provider wallet tidak terdeteksi. Buka URL di browser Phantom/Solflare atau muat burner key.");
+    return;
+  }
   try {
-    if (!window.solanaWeb3) {
-      els.walletHint.textContent = "Library Solana Web3 belum termuat. Periksa koneksi internet lalu refresh.";
-      return;
-    }
-
-    const rawInput = els.burnerPrivKey.value.trim();
-    if (!rawInput) {
-      els.walletHint.textContent = "Tempel dulu private key wallet burner (Base58) sebelum klik Muat Wallet.";
-      return;
-    }
-
-    let secretBytes;
-    if (rawInput.startsWith("[")) {
-      const arr = JSON.parse(rawInput);
-      secretBytes = new Uint8Array(arr);
-    } else {
-      secretBytes = decodeBase58(rawInput);
-    }
-
-    const kp = window.solanaWeb3.Keypair.fromSecretKey(secretBytes);
-    burnerKeypair = kp;
-
-    // Kosongkan kotak input agar tidak terlihat di layar setelah dimuat ke RAM
-    els.burnerPrivKey.value = "";
-
-    const pubStr = kp.publicKey.toBase58();
-    els.walletAddress.textContent = `${pubStr.slice(0, 6)}...${pubStr.slice(-6)}`;
-    els.walletHint.textContent = "Wallet burner aktif di RAM browser. Siap 1-click sign tanpa pop-up.";
-
-    const balRes = await rpcCall("getBalance", [pubStr]);
-    const solBal = (balRes?.value || 0) / 1e9;
-    els.statusMessage.textContent = `Wallet burner dimuat (${pubStr.slice(0, 6)}...) • Saldo: ${solBal.toFixed(5)} SOL`;
-  } catch (err) {
+    const resp = await prov.connect();
+    walletProvider = prov;
     burnerKeypair = null;
-    els.walletAddress.textContent = "Gagal memuat";
-    els.walletHint.textContent = `Format private key tidak valid: ${err?.message || "error"}`;
+    connectedPubkey = resp?.publicKey?.toString() || prov.publicKey?.toString() || null;
+    updateAccountUI();
+    await refreshSolBalance();
+    setStatus(`Wallet terhubung: ${shortAddr(connectedPubkey)}`);
+  } catch (err) {
+    setStatus(`Gagal konek wallet: ${err?.message || "dibatalkan"}`);
   }
 }
 
-async function getTokenDecimals(mint) {
-  if (mint === SOL_MINT) return 9;
-  if (mintDecimalsCache.has(mint)) return mintDecimalsCache.get(mint);
+async function loadBurnerKey() {
+  try {
+    if (!window.solanaWeb3) throw new Error("Library solanaWeb3 belum termuat");
+    const raw = els.burnerKeyInput.value.trim();
+    if (!raw) throw new Error("Tempel private key burner terlebih dahulu");
 
+    const secretBytes = raw.startsWith("[") ? new Uint8Array(JSON.parse(raw)) : decodeBase58(raw);
+    burnerKeypair = window.solanaWeb3.Keypair.fromSecretKey(secretBytes);
+    connectedPubkey = burnerKeypair.publicKey.toBase58();
+    els.burnerKeyInput.value = "";
+    updateAccountUI();
+    await refreshSolBalance();
+    setStatus(`Burner aktif di RAM (${shortAddr(connectedPubkey)}) • 1-Click siap.`);
+  } catch (err) {
+    setStatus(`Gagal memuat burner: ${err?.message || "format salah"}`);
+  }
+}
+
+function updateAccountUI() {
+  const pub = getActivePublicKeyStr();
+  if (!pub) {
+    els.topWalletBtn.textContent = "Belum Konek";
+    els.accStatusText.textContent = "Belum Konek";
+    els.accPubkeyText.textContent = "-";
+    return;
+  }
+  const modeLabel = burnerKeypair ? "Burner (1-Click)" : "Wallet Eksternal";
+  els.topWalletBtn.textContent = shortAddr(pub);
+  els.accStatusText.textContent = `Terhubung (${modeLabel})`;
+  els.accPubkeyText.textContent = pub;
+}
+
+async function refreshSolBalance() {
+  const pub = getActivePublicKeyStr();
+  if (!pub) {
+    els.topSolBalance.textContent = "Saldo: 0.0000 SOL";
+    els.accSolText.textContent = "0.000000 SOL";
+    return;
+  }
+  try {
+    const res = await rpcCall("getBalance", [pub]);
+    const sol = (res?.value || 0) / 1e9;
+    els.topSolBalance.textContent = `Saldo: ${sol.toFixed(4)} SOL`;
+    els.accSolText.textContent = `${sol.toFixed(6)} SOL`;
+  } catch (_) {
+    setStatus("Gagal membaca saldo SOL dari RPC.");
+  }
+}
+
+async function getDecimals(mint) {
+  if (mint === SOL_MINT) return 9;
+  if (decimalsCache.has(mint)) return decimalsCache.get(mint);
   try {
     const info = await rpcCall("getTokenSupply", [mint]);
-    const dec = info?.value?.decimals;
-    if (typeof dec === "number") {
-      mintDecimalsCache.set(mint, dec);
-      return dec;
+    const d = info?.value?.decimals;
+    if (typeof d === "number") {
+      decimalsCache.set(mint, d);
+      return d;
     }
   } catch (_) {}
   return 6;
 }
 
-async function fetchMarketQuoteSol(mint, amountTokens) {
-  const decimals = await getTokenDecimals(mint);
-  const rawAmount = Math.max(1, Math.floor(amountTokens * Math.pow(10, decimals)));
-  const slippagePct = Math.max(0.05, parseNum(els.slippagePct, 1.0));
-  const slippageBps = Math.max(5, Math.min(5000, Math.round(slippagePct * 100)));
-
+async function fetchJupQuote(inputMint, outputMint, rawAmount, slippageBps) {
   const url = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${encodeURIComponent(
-    mint
-  )}&outputMint=${SOL_MINT}&amount=${rawAmount}&slippageBps=${slippageBps}`;
-
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const quoteResponse = await res.json();
-    const outSol = Number(quoteResponse.outAmount || 0) / 1e9;
-    const label = quoteResponse.routePlan?.[0]?.swapInfo?.label || "Jupiter Route";
-    if (outSol > 0) {
-      return {
-        baseSol: outSol,
-        sourceLabel: label,
-        live: true,
-        quoteResponse,
-        decimals,
-      };
-    }
-  } catch (_) {}
-
-  const costBasis = Math.max(0.0001, parseNum(els.costBasisSol, 0.1));
-  const jitter = (Math.random() - 0.45) * 0.025;
-  return {
-    baseSol: Math.max(0.0001, costBasis * (1 + jitter)),
-    sourceLabel: "Simulasi Pool Lokal",
-    live: false,
-    quoteResponse: null,
-    decimals,
-  };
+    inputMint
+  )}&outputMint=${encodeURIComponent(outputMint)}&amount=${rawAmount}&slippageBps=${slippageBps}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Quote HTTP ${res.status}`);
+  return await res.json();
 }
 
-function calculateArbitrageSim(marketData) {
-  const slippagePct = Math.max(0, parseNum(els.slippagePct, 1.0));
-  const priorityFeeSol = Math.max(0, parseNum(els.priorityFeeSol, 0.0005));
-  const dexFeePct = Math.max(0, parseNum(els.dexFeePct, 0.3));
-  const minProfitSol = parseNum(els.minProfitSol, 0.003);
-
-  const factorA = 1 + (Math.random() * 0.035 - 0.01);
-  const factorB = 1 + (Math.random() * 0.025 - 0.012);
-
-  const rawA = Math.max(0.000001, marketData.baseSol * factorA);
-  const rawB = Math.max(0.000001, marketData.baseSol * factorB);
-
-  const bestSol = Math.max(rawA, rawB);
-  const altSol = Math.min(rawA, rawB);
-
-  const spreadDiffSol = bestSol - altSol;
-  const spreadDiffPct = altSol > 0 ? (spreadDiffSol / altSol) * 100 : 0;
-
-  const estSlippageSol = bestSol * (slippagePct / 100);
-  const estDexFeeSol = bestSol * (dexFeePct / 100);
-  const totalFeeSol = estSlippageSol + estDexFeeSol + priorityFeeSol;
-
-  const netProfitSol = spreadDiffSol - totalFeeSol;
-  const netProfitPct = altSol > 0 ? (netProfitSol / altSol) * 100 : 0;
-  const isReady = netProfitSol >= minProfitSol;
-
-  return {
-    mint: els.mintInput.value.trim(),
-    amount: Math.max(0, parseNum(els.tokenAmount, 0)),
-    bestSol,
-    altSol,
-    bestRouteName: marketData.live ? `${marketData.sourceLabel} (Quote)` : "Pool A (Simulasi)",
-    altRouteName: "Rute Pembanding (Simulasi)",
-    spreadDiffSol,
-    spreadDiffPct,
-    totalFeeSol,
-    netProfitSol,
-    netProfitPct,
-    isReady,
-    live: marketData.live,
-    quoteResponse: marketData.quoteResponse,
-  };
-}
-
-function renderSimulation(res) {
-  lastSimResult = res;
-  lastQuoteData = res.quoteResponse;
-
-  els.bestRouteSol.textContent = `${res.bestSol.toFixed(6)} SOL`;
-  els.bestRouteName.textContent = res.bestRouteName;
-
-  els.altRouteSol.textContent = `${res.altSol.toFixed(6)} SOL`;
-  els.altRouteName.textContent = res.altRouteName;
-
-  els.spreadSol.textContent = `${res.spreadDiffSol >= 0 ? "+" : ""}${res.spreadDiffSol.toFixed(6)} SOL`;
-  els.spreadPct.textContent = `${res.spreadDiffPct >= 0 ? "+" : ""}${res.spreadDiffPct.toFixed(2)}%`;
-
-  els.totalFeeSol.textContent = `${res.totalFeeSol.toFixed(6)} SOL`;
-
-  els.netProfitSol.textContent = `${res.netProfitSol >= 0 ? "+" : ""}${res.netProfitSol.toFixed(6)} SOL`;
-  els.netProfitPct.textContent = `${res.netProfitPct >= 0 ? "+" : ""}${res.netProfitPct.toFixed(2)}%`;
-
-  els.netProfitSol.className = `net-value ${res.netProfitSol >= 0 ? "pos" : "neg"}`;
-  els.netProfitPct.className = `net-pct ${res.netProfitPct >= 0 ? "pos" : "neg"}`;
-
-  updateModeUI();
-
-  if (res.isReady) {
-    els.signalBadge.textContent = "COCOK • SIAP SELL";
-    els.signalBadge.className = "badge badge-ready";
-    els.simSellBtn.disabled = false;
-    els.statusMessage.textContent = isRealMode()
-      ? "Sinyal terpenuhi. Klik SELL (1-CLICK REAL) untuk langsung menandatangani & kirim lewat RPC Alchemy."
-      : "Net profit melewati target minimum. Klik SELL (MODE SIMULASI) untuk mencatat uji coba.";
-  } else {
-    els.signalBadge.textContent = "BELUM COCOK";
-    els.signalBadge.className = "badge badge-skip";
-    els.simSellBtn.disabled = true;
-    els.statusMessage.textContent =
-      "Net profit masih di bawah target minimum atau termakan biaya transaksi.";
-  }
-}
-
-async function runScan() {
-  const mint = els.mintInput.value.trim();
-  if (!mint) {
-    els.statusMessage.textContent = "Isi dulu Token Mint Address sebelum melakukan scan.";
-    return;
-  }
-
-  const amount = Math.max(0, parseNum(els.tokenAmount, 0));
-  const marketData = await fetchMarketQuoteSol(mint, amount);
-  const result = calculateArbitrageSim(marketData);
-  renderSimulation(result);
-}
-
-function toggleAutoScan() {
-  if (scanTimer) {
-    clearInterval(scanTimer);
-    scanTimer = null;
-    els.toggleScanBtn.textContent = "Mulai Auto-Scan";
-    els.statusMessage.textContent = "Auto-Scan dihentikan.";
-    return;
-  }
-
-  const sec = Math.max(2, Math.floor(parseNum(els.scanIntervalSec, 5)));
-  els.toggleScanBtn.textContent = "Stop Auto-Scan";
-  runScan();
-  scanTimer = setInterval(runScan, sec * 1000);
-}
-
-function base64ToUint8Array(base64) {
-  const binaryString = atob(base64);
-  const len = binaryString.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function uint8ArrayToBase64(bytes) {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
-async function executeOneClickSwap() {
-  if (!burnerKeypair) {
-    throw new Error("Wallet burner belum dimuat. Paste private key dan klik Muat Wallet dulu.");
-  }
-  if (!lastQuoteData) {
-    throw new Error("Belum ada quote Jupiter valid. Klik Scan Sekali terlebih dahulu.");
-  }
-
-  const priorityFeeSol = Math.max(0, parseNum(els.priorityFeeSol, 0.0005));
-  const pubStr = burnerKeypair.publicKey.toBase58();
-
-  els.statusMessage.textContent = "Membangun transaksi & tanda tangan lokal di RAM...";
+async function signAndSendSwap(quoteResponse, priorityFeeSol) {
+  const pub = getActivePublicKeyStr();
+  if (!pub) throw new Error("Hubungkan wallet atau muat burner key dulu.");
 
   const swapRes = await fetch("https://lite-api.jup.ag/swap/v1/swap", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      quoteResponse: lastQuoteData,
-      userPublicKey: pubStr,
+      quoteResponse,
+      userPublicKey: pub,
       wrapAndUnwrapSol: true,
       dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: {
@@ -364,94 +287,396 @@ async function executeOneClickSwap() {
     }),
   });
 
-  if (!swapRes.ok) {
-    throw new Error(`Jupiter swap HTTP ${swapRes.status}`);
-  }
-
+  if (!swapRes.ok) throw new Error(`Swap API HTTP ${swapRes.status}`);
   const swapJson = await swapRes.json();
-  if (!swapJson.swapTransaction) {
-    throw new Error("Respons swapTransaction kosong.");
+  if (!swapJson.swapTransaction) throw new Error("swapTransaction kosong");
+
+  const txBytes = b64ToBytes(swapJson.swapTransaction);
+  const vtx = window.solanaWeb3.VersionedTransaction.deserialize(txBytes);
+
+  if (burnerKeypair) {
+    vtx.sign([burnerKeypair]);
+    const sig = await rpcCall("sendTransaction", [
+      bytesToB64(vtx.serialize()),
+      { encoding: "base64", skipPreflight: false, maxRetries: 3 },
+    ]);
+    return sig;
   }
 
-  // Decode VersionedTransaction & tanda tangani langsung di memori tanpa pop-up wallet
-  const txBytes = base64ToUint8Array(swapJson.swapTransaction);
-  const transaction = window.solanaWeb3.VersionedTransaction.deserialize(txBytes);
-  transaction.sign([burnerKeypair]);
-
-  const signedBytes = transaction.serialize();
-  const signedBase64 = uint8ArrayToBase64(signedBytes);
-
-  const signature = await rpcCall("sendTransaction", [
-    signedBase64,
-    {
-      encoding: "base64",
-      skipPreflight: false,
-      maxRetries: 3,
-    },
-  ]);
-
-  return signature;
+  const prov = walletProvider || getProvider();
+  if (!prov?.signAndSendTransaction) {
+    throw new Error("Wallet tidak mendukung signAndSendTransaction.");
+  }
+  const sent = await prov.signAndSendTransaction(vtx);
+  return typeof sent === "string" ? sent : sent?.signature;
 }
 
-async function handleSellClick() {
-  if (!lastSimResult) return;
-
-  if (!isRealMode()) {
-    const emptyEl = els.simLogList.querySelector(".log-empty");
-    if (emptyEl) emptyEl.remove();
-
-    const now = new Date().toLocaleTimeString("id-ID");
-    const shortMint =
-      lastSimResult.mint.length > 12
-        ? `${lastSimResult.mint.slice(0, 5)}...${lastSimResult.mint.slice(-5)}`
-        : lastSimResult.mint;
-
-    const li = document.createElement("li");
-    li.className = "log-item";
-    li.innerHTML = `
-      <strong>[${now}] SIMULASI SELL → SOL</strong><br/>
-      Mint: <code>${shortMint}</code> | Qty: ${lastSimResult.amount}<br/>
-      Best Route: <b>${lastSimResult.bestSol.toFixed(6)} SOL</b> |
-      Net Arb: <b class="${lastSimResult.netProfitSol >= 0 ? "pos" : "neg"}">${
-        lastSimResult.netProfitSol >= 0 ? "+" : ""
-      }${lastSimResult.netProfitSol.toFixed(6)} SOL</b><br/>
-      Status: Simulasi lokal (Tidak ada transaksi on-chain)
-    `;
-
-    els.simLogList.prepend(li);
-    els.statusMessage.textContent = "Simulasi SELL tercatat di log.";
+async function handleInfoToken() {
+  const mint = els.quickMintInput.value.trim();
+  if (!mint) {
+    setStatus("Masukkan Token Mint Address terlebih dahulu.");
     return;
   }
 
+  els.tokenInfoBox.textContent = "Mengecek informasi token & quote...";
   try {
-    els.simSellBtn.disabled = true;
-    const txSig = await executeOneClickSwap();
+    const decimals = await getDecimals(mint);
+    const lamportsIn = Math.max(1000, Math.round(buySetting.amountSol * 1e9));
+    const q = await fetchJupQuote(SOL_MINT, mint, lamportsIn, buySetting.slippageBps);
+    const estTokens = Number(q.outAmount || 0) / Math.pow(10, decimals);
+    const routeLabel = q.routePlan?.[0]?.swapInfo?.label || "Route";
 
-    const emptyEl = els.simLogList.querySelector(".log-empty");
-    if (emptyEl) emptyEl.remove();
+    inspectedToken = {
+      mint,
+      decimals,
+      estTokens,
+      routeLabel,
+      quote: q,
+    };
 
-    const now = new Date().toLocaleTimeString("id-ID");
-    const shortSig = `${txSig.slice(0, 6)}...${txSig.slice(-6)}`;
-    const li = document.createElement("li");
-    li.className = "log-item";
-    li.innerHTML = `
-      <strong>[${now}] REAL SELL 1-CLICK → SOL</strong><br/>
-      Tx Hash: <code>${shortSig}</code><br/>
-      Est. Terima: <b>${lastSimResult.bestSol.toFixed(6)} SOL</b>
+    els.tokenInfoBox.innerHTML = `
+      <strong>Mint:</strong> <code>${shortAddr(mint)}</code> (${decimals} desimal)<br/>
+      <strong>Rute:</strong> ${routeLabel}<br/>
+      <strong>Est. Beli (${buySetting.amountSol} SOL):</strong> ~${estTokens.toLocaleString("en-US", {
+        maximumFractionDigits: 4,
+      })} token
     `;
-    els.simLogList.prepend(li);
-    els.statusMessage.textContent = `Terkirim instan via Alchemy! Hash: ${txSig}`;
+    setStatus(`Info token ditemukan via ${routeLabel}.`);
   } catch (err) {
-    els.statusMessage.textContent = `Gagal 1-Click Sell: ${err?.message || "unknown error"}`;
-  } finally {
-    if (lastSimResult?.isReady) els.simSellBtn.disabled = false;
+    inspectedToken = { mint, decimals: 6, estTokens: 0, routeLabel: "Bonding/Direct", quote: null };
+    els.tokenInfoBox.innerHTML = `
+      <strong>Mint:</strong> <code>${shortAddr(mint)}</code><br/>
+      Quote Jupiter belum tersedia (token mungkin baru di bonding curve Pump.fun atau likuiditas belum terindeks).
+    `;
+    setStatus(`Info token: ${err?.message || "quote belum tersedia"}`);
   }
 }
 
-els.modeSelect.addEventListener("change", updateModeUI);
-els.loadWalletBtn.addEventListener("click", loadBurnerWallet);
-els.scanOnceBtn.addEventListener("click", runScan);
-els.toggleScanBtn.addEventListener("click", toggleAutoScan);
-els.simSellBtn.addEventListener("click", handleSellClick);
+async function handleQuickBuy() {
+  const mint = els.quickMintInput.value.trim();
+  if (!mint) {
+    setStatus("Isi Token Mint Address sebelum Buy.");
+    return;
+  }
+  try {
+    els.quickBuyBtn.disabled = true;
+    setStatus("Memproses BUY token...");
 
-updateModeUI();
+    const decimals = await getDecimals(mint);
+    const lamportsIn = Math.max(1000, Math.round(buySetting.amountSol * 1e9));
+    const quote = await fetchJupQuote(SOL_MINT, mint, lamportsIn, buySetting.slippageBps);
+    const sig = await signAndSendSwap(quote, buySetting.prioritySol);
+
+    const boughtTokens = Number(quote.outAmount || 0) / Math.pow(10, decimals);
+    activeTokens.unshift({
+      id: `${mint}_${Date.now()}`,
+      mint,
+      decimals,
+      amountTokens: boughtTokens,
+      entrySol: buySetting.amountSol,
+      currentValueSol: buySetting.amountSol,
+      entryTime: new Date().toLocaleTimeString("id-ID"),
+      txSig: sig,
+    });
+    saveState();
+    renderMenuCounts();
+    await refreshSolBalance();
+    setStatus(`BUY sukses! Tx: ${shortAddr(sig)}`);
+  } catch (err) {
+    setStatus(`Gagal BUY: ${err?.message || "error"}`);
+  } finally {
+    els.quickBuyBtn.disabled = false;
+  }
+      }
+      async function executeSellPosition(pos, reason = "Manual") {
+  const portion = Math.max(1, Math.min(100, sellSetting.portionPct)) / 100;
+  const sellQty = pos.amountTokens * portion;
+  const rawSell = Math.max(1, Math.floor(sellQty * Math.pow(10, pos.decimals)));
+
+  const quote = await fetchJupQuote(pos.mint, SOL_MINT, rawSell, sellSetting.slippageBps);
+  const sig = await signAndSendSwap(quote, buySetting.prioritySol);
+  const receivedSol = Number(quote.outAmount || 0) / 1e9;
+
+  soldHistory.unshift({
+    mint: pos.mint,
+    reason,
+    soldTokens: sellQty,
+    receivedSol,
+    entrySol: pos.entrySol * portion,
+    time: new Date().toLocaleTimeString("id-ID"),
+    txSig: sig,
+  });
+
+  if (portion >= 0.999) {
+    activeTokens = activeTokens.filter((item) => item.id !== pos.id);
+  } else {
+    pos.amountTokens -= sellQty;
+    pos.entrySol -= pos.entrySol * portion;
+  }
+
+  saveState();
+  renderMenuCounts();
+  renderActiveTokens();
+  renderHistory();
+  await refreshSolBalance();
+  return { sig, receivedSol };
+}
+
+async function handleSellAll() {
+  if (!activeTokens.length) {
+    setStatus("Tidak ada token aktif untuk dijual.");
+    return;
+  }
+  try {
+    els.sellAllBtn.disabled = true;
+    for (const pos of [...activeTokens]) {
+      await executeSellPosition(pos, "Jual Semua");
+    }
+    setStatus("Semua token aktif berhasil diproses jual.");
+  } catch (err) {
+    setStatus(`Gagal Jual Semua: ${err?.message || "error"}`);
+  } finally {
+    els.sellAllBtn.disabled = false;
+  }
+}
+
+async function handleRefreshActive() {
+  if (!activeTokens.length) {
+    renderActiveTokens();
+    return;
+  }
+  setStatus("Mengecek harga terbaru & kondisi TP/SL...");
+  for (const pos of [...activeTokens]) {
+    try {
+      const rawAmt = Math.max(1, Math.floor(pos.amountTokens * Math.pow(10, pos.decimals)));
+      const q = await fetchJupQuote(pos.mint, SOL_MINT, rawAmt, sellSetting.slippageBps);
+      const estSol = Number(q.outAmount || 0) / 1e9;
+      pos.currentValueSol = estSol;
+
+      const pnlPct = pos.entrySol > 0 ? ((estSol - pos.entrySol) / pos.entrySol) * 100 : 0;
+      if (pnlPct >= sellSetting.tpPct) {
+        await executeSellPosition(pos, "TP");
+      } else if (pnlPct <= -Math.abs(sellSetting.slPct)) {
+        await executeSellPosition(pos, "SL");
+      }
+    } catch (_) {}
+  }
+  saveState();
+  renderActiveTokens();
+  renderMenuCounts();
+  setStatus("Cek harga Token Aktif selesai.");
+}
+
+async function handleReclaimRent() {
+  const pubStr = getActivePublicKeyStr();
+  if (!pubStr) {
+    setStatus("Konek wallet atau muat burner key dulu untuk Reclaim.");
+    return;
+  }
+  if (!window.solanaWeb3) {
+    setStatus("Library solanaWeb3 belum tersedia.");
+    return;
+  }
+  try {
+    setStatus("Mencari akun token kosong (saldo 0)...");
+    const accRes = await rpcCall("getTokenAccountsByOwner", [
+      pubStr,
+      { programId: TOKEN_PROGRAM_ID },
+      { encoding: "jsonParsed" },
+    ]);
+
+    const emptyAccounts = (accRes?.value || []).filter((item) => {
+      const uiAmt = item?.account?.data?.parsed?.info?.tokenAmount?.uiAmount || 0;
+      return uiAmt === 0 && item?.pubkey;
+    });
+
+    if (!emptyAccounts.length) {
+      setStatus("Tidak ditemukan akun token bersaldo 0 untuk di-reclaim.");
+      return;
+    }
+
+    const { PublicKey, Transaction, TransactionInstruction } = window.solanaWeb3;
+    const ownerPk = new PublicKey(pubStr);
+    const tokenProgPk = new PublicKey(TOKEN_PROGRAM_ID);
+    const tx = new Transaction();
+
+    for (const acc of emptyAccounts.slice(0, 8)) {
+      const accPk = new PublicKey(acc.pubkey);
+      const ix = new TransactionInstruction({
+        programId: tokenProgPk,
+        keys: [
+          { pubkey: accPk, isSigner: false, isWritable: true },
+          { pubkey: ownerPk, isSigner: false, isWritable: true },
+          { pubkey: ownerPk, isSigner: true, isWritable: false },
+        ],
+        data: new Uint8Array([9]),
+      });
+      tx.add(ix);
+    }
+
+    const latest = await rpcCall("getLatestBlockhash", [{ commitment: "finalized" }]);
+    tx.recentBlockhash = latest.value.blockhash;
+    tx.feePayer = ownerPk;
+
+    let sig;
+    if (burnerKeypair) {
+      tx.sign(burnerKeypair);
+      sig = await rpcCall("sendTransaction", [
+        bytesToB64(tx.serialize()),
+        { encoding: "base64", skipPreflight: false, maxRetries: 3 },
+      ]);
+    } else {
+      const prov = walletProvider || getProvider();
+      const sent = await prov.signAndSendTransaction(tx);
+      sig = typeof sent === "string" ? sent : sent?.signature;
+    }
+
+    await refreshSolBalance();
+    setStatus(`Reclaim ${emptyAccounts.length} akun kosong terkirim! Tx: ${shortAddr(sig)}`);
+  } catch (err) {
+    setStatus(`Gagal Reclaim: ${err?.message || "error"}`);
+  }
+}
+
+function renderActiveTokens() {
+  if (!activeTokens.length) {
+    els.activeTokensContainer.innerHTML =
+      '<p class="empty-msg">Belum ada token aktif. Silakan Buy dari Halaman Utama.</p>';
+    return;
+  }
+
+  els.activeTokensContainer.innerHTML = "";
+  for (const pos of activeTokens) {
+    const pnlSol = pos.currentValueSol - pos.entrySol;
+    const pnlPct = pos.entrySol > 0 ? (pnlSol / pos.entrySol) * 100 : 0;
+    const pnlClass = pnlSol >= 0 ? "pnl-pos" : "pnl-neg";
+
+    const div = document.createElement("div");
+    div.className = "pos-card";
+    div.innerHTML = `
+      <div class="pos-top">
+        <strong>${shortAddr(pos.mint)}</strong>
+        <span class="${pnlClass}">${pnlSol >= 0 ? "+" : ""}${pnlSol.toFixed(4)} SOL (${
+          pnlPct >= 0 ? "+" : ""
+        }${pnlPct.toFixed(1)}%)</span>
+      </div>
+      <div class="small-note">Qty: ~${pos.amountTokens.toFixed(2)} • Modal: ${pos.entrySol.toFixed(
+        4
+      )} SOL • Est: ${pos.currentValueSol.toFixed(4)} SOL</div>
+      <div class="btn-row" style="margin-top: 6px;">
+        <button type="button" class="btn-danger sell-one-btn" data-id="${pos.id}">Sell Manual</button>
+        <button type="button" class="btn-ghost copy-mint-btn" data-mint="${pos.mint}">Salin Mint</button>
+      </div>
+    `;
+    els.activeTokensContainer.appendChild(div);
+  }
+
+  els.activeTokensContainer.querySelectorAll(".sell-one-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const pos = activeTokens.find((x) => x.id === btn.dataset.id);
+      if (!pos) return;
+      try {
+        btn.disabled = true;
+        const out = await executeSellPosition(pos, "Manual");
+        setStatus(`Sell Manual sukses (+${out.receivedSol.toFixed(4)} SOL) • Tx: ${shortAddr(out.sig)}`);
+      } catch (err) {
+        setStatus(`Gagal Sell Manual: ${err?.message || "error"}`);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  els.activeTokensContainer.querySelectorAll(".copy-mint-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      navigator.clipboard?.writeText(btn.dataset.mint || "");
+      setStatus("Mint address disalin.");
+    });
+  });
+}
+
+function renderHistory() {
+  if (!soldHistory.length) {
+    els.historyContainer.innerHTML =
+      '<p class="empty-msg">Belum ada riwayat token yang terjual.</p>';
+    return;
+  }
+
+  els.historyContainer.innerHTML = "";
+  for (const item of soldHistory) {
+    const diff = item.receivedSol - item.entrySol;
+    const cls = diff >= 0 ? "pnl-pos" : "pnl-neg";
+    const div = document.createElement("div");
+    div.className = "pos-card";
+    div.innerHTML = `
+      <div class="pos-top">
+        <strong>${shortAddr(item.mint)} [${item.reason}]</strong>
+        <span class="${cls}">${diff >= 0 ? "+" : ""}${diff.toFixed(4)} SOL</span>
+      </div>
+      <div class="small-note">Terima: ${item.receivedSol.toFixed(4)} SOL • Jam: ${item.time}</div>
+    `;
+    els.historyContainer.appendChild(div);
+  }
+}
+
+function renderMenuCounts() {
+  els.menuActiveDesc.textContent = `${activeTokens.length} token sedang dipegang`;
+  els.menuHistoryDesc.textContent = `${soldHistory.length} riwayat penjualan`;
+}
+
+function hydrateInputs() {
+  els.buyAmountSol.value = buySetting.amountSol;
+  els.buySlippageBps.value = buySetting.slippageBps;
+  els.buyPrioritySol.value = buySetting.prioritySol;
+
+  els.sellPortionPct.value = sellSetting.portionPct;
+  els.takeProfitPct.value = sellSetting.tpPct;
+  els.stopLossPct.value = sellSetting.slPct;
+  els.sellSlippageBps.value = sellSetting.slippageBps;
+}
+
+document.querySelectorAll("[data-target]").forEach((el) => {
+  el.addEventListener("click", () => switchView(el.dataset.target));
+});
+
+els.topWalletBtn.addEventListener("click", () => switchView("view-account"));
+els.connectProviderBtn.addEventListener("click", connectWalletProvider);
+els.refreshBalanceBtn.addEventListener("click", refreshSolBalance);
+els.loadBurnerBtn.addEventListener("click", loadBurnerKey);
+els.reclaimRentBtn.addEventListener("click", handleReclaimRent);
+els.infoTokenBtn.addEventListener("click", handleInfoToken);
+els.quickBuyBtn.addEventListener("click", handleQuickBuy);
+
+els.saveBuySettingBtn.addEventListener("click", () => {
+  buySetting = {
+    amountSol: Math.max(0.0001, parseNum(els.buyAmountSol.value, 0.01)),
+    slippageBps: Math.max(10, Math.min(10000, Math.round(parseNum(els.buySlippageBps.value, 1000)))),
+    prioritySol: Math.max(0, parseNum(els.buyPrioritySol.value, 0.0005)),
+  };
+  saveState();
+  setStatus("Buy Setting tersimpan.");
+});
+
+els.saveSellSettingBtn.addEventListener("click", () => {
+  sellSetting = {
+    portionPct: Math.max(1, Math.min(100, parseNum(els.sellPortionPct.value, 100))),
+    tpPct: Math.max(1, parseNum(els.takeProfitPct.value, 50)),
+    slPct: Math.max(1, parseNum(els.stopLossPct.value, 20)),
+    slippageBps: Math.max(10, Math.min(10000, Math.round(parseNum(els.sellSlippageBps.value, 1000)))),
+  };
+  saveState();
+  setStatus("Sell Setting tersimpan.");
+});
+
+els.sellAllBtn.addEventListener("click", handleSellAll);
+els.refreshActiveBtn.addEventListener("click", handleRefreshActive);
+els.clearHistoryBtn.addEventListener("click", () => {
+  soldHistory = [];
+  saveState();
+  renderHistory();
+  renderMenuCounts();
+  setStatus("Riwayat terjual dihapus.");
+});
+
+hydrateInputs();
+renderMenuCounts();
+updateAccountUI();
