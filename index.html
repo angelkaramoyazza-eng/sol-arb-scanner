@@ -25,14 +25,22 @@
         <strong id="walletAddress">Belum dimuat</strong>
       </div>
       <div class="form-group" style="margin-top: 10px;">
-        <label for="burnerPrivKey">Private Key Wallet Burner (Base58 - Tidak Disimpan ke Server)</label>
-        <div style="display: flex; gap: 8px;">
-          <input type="password" id="burnerPrivKey" placeholder="Paste private key wallet burner di sini..." autocomplete="off" />
-          <button type="button" id="loadWalletBtn" class="btn-secondary" style="white-space: nowrap;">Muat Wallet</button>
+        <label for="burnerPrivKey">Private Key Wallet Burner (Base58)</label>
+        <div style="display: flex; gap: 8px; align-items: stretch;">
+          <input
+            type="password"
+            id="burnerPrivKey"
+            placeholder="Paste private key burner..."
+            autocomplete="off"
+            style="min-width: 0; flex: 1;"
+          />
+          <button type="button" id="loadWalletBtn" class="btn-secondary" style="flex-shrink: 0;">
+            Muat
+          </button>
         </div>
       </div>
       <p class="hint" id="walletHint">
-        Gunakan wallet burner khusus tes dengan saldo kecil. Kunci hanya tersimpan sementara di memori tab ini.
+        Gunakan wallet burner khusus tes dengan saldo kecil. Hanya di memori tab ini.
       </p>
     </section>
 
@@ -40,7 +48,12 @@
       <h2>1. Parameter Scan &amp; Jual ke SOL</h2>
       <div class="form-group">
         <label for="mintInput">Token Mint Address (Solana)</label>
-        <input type="text" id="mintInput" placeholder="Contoh: DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" />
+        <input
+          type="text"
+          id="mintInput"
+          value="4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNly36rkX6R"
+          placeholder="Contoh: 4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNly36rkX6R"
+        />
       </div>
 
       <div class="grid-2">
@@ -137,8 +150,7 @@
     </section>
   </div>
 
-  <!-- Library resmi Solana Web3 untuk decoding Base58 & tanda tangan transaksi lokal di memori -->
   <script src="https://unpkg.com/@solana/web3.js@1.95.3/lib/index.iife.min.js"></script>
   <script src="app.js"></script>
 </body>
-</html>
+  </html>
