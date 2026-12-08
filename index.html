@@ -3,154 +3,257 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SOL Arbitrage Scanner</title>
+  <title>Solana Trade Hub • Pump.fun &amp; PumpSwap</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="container">
-    <header class="header">
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar card">
       <div>
-        <h1>SOL Arbitrage Scanner</h1>
-        <p class="subtitle" id="modeSubtitle">Mode Simulasi • Output: SOL</p>
+        <div class="brand-title">Solana Trade Hub</div>
+        <div class="brand-sub" id="topSolBalance">Saldo: 0.0000 SOL</div>
       </div>
-      <select id="modeSelect" class="mode-select">
-        <option value="sim">Mode Simulasi</option>
-        <option value="real">Mode Real (1-Click)</option>
-      </select>
+      <button type="button" id="topWalletBtn" class="pill-btn">Belum Konek</button>
     </header>
 
-    <section class="card">
-      <div class="row-between">
-        <span>Status Wallet Burner:</span>
-        <strong id="walletAddress">Belum dimuat</strong>
-      </div>
-      <div class="form-group" style="margin-top: 10px;">
-        <label for="burnerPrivKey">Private Key Wallet Burner (Base58)</label>
-        <div style="display: flex; gap: 8px; align-items: stretch;">
+    <!-- VIEW: HOME / MENU -->
+    <main id="view-home" class="view active">
+      <section class="card">
+        <div class="section-eyebrow">QUICK BUY TOKEN (PUMP.FUN / PUMPSWAP)</div>
+        <div class="field-group">
+          <label for="quickMintInput">Token Mint Address</label>
           <input
-            type="password"
-            id="burnerPrivKey"
-            placeholder="Paste private key burner..."
+            type="text"
+            id="quickMintInput"
+            placeholder="Tempel alamat mint token..."
             autocomplete="off"
-            style="min-width: 0; flex: 1;"
           />
-          <button type="button" id="loadWalletBtn" class="btn-secondary" style="flex-shrink: 0;">
-            Muat
+        </div>
+
+        <button type="button" id="infoTokenBtn" class="btn-info">INFO TOKEN</button>
+
+        <div id="tokenInfoBox" class="info-box">
+          Belum cek token. Isi Mint Address lalu tekan <strong>INFO TOKEN</strong> sebelum beli.
+        </div>
+
+        <button type="button" id="quickBuyBtn" class="btn-success">
+          BUY TOKEN ASLI (Sesuai Buy Setting)
+        </button>
+      </section>
+
+      <section class="card">
+        <div class="section-eyebrow">MENU HALAMAN</div>
+        <div class="menu-list">
+          <button type="button" class="menu-item" data-target="view-account">
+            <div>
+              <div class="menu-title">1. Akun, Saldo SOL &amp; Reclaim</div>
+              <div class="menu-desc">Konek Phantom/Solflare atau burner, cek saldo asli &amp; tarik rent SOL</div>
+            </div>
+            <span class="menu-arrow">&rsaquo;</span>
+          </button>
+
+          <button type="button" class="menu-item" data-target="view-buy">
+            <div>
+              <div class="menu-title">2. Buy Setting</div>
+              <div class="menu-desc">Atur nominal SOL, slippage &amp; priority fee beli</div>
+            </div>
+            <span class="menu-arrow">&rsaquo;</span>
+          </button>
+
+          <button type="button" class="menu-item" data-target="view-sell">
+            <div>
+              <div class="menu-title">3. Sell Setting (Manual / TP / SL)</div>
+              <div class="menu-desc">Atur target TP %, batas SL % &amp; porsi sell manual</div>
+            </div>
+            <span class="menu-arrow">&rsaquo;</span>
+          </button>
+
+          <button type="button" class="menu-item" data-target="view-active">
+            <div>
+              <div class="menu-title" id="menuActiveTitle">4. Token Aktif (Belum Terjual)</div>
+              <div class="menu-desc" id="menuActiveDesc">0 token sedang dipegang</div>
+            </div>
+            <span class="menu-arrow">&rsaquo;</span>
+          </button>
+
+          <button type="button" class="menu-item" data-target="view-history">
+            <div>
+              <div class="menu-title">5. Riwayat Terjual (Manual / TP / SL)</div>
+              <div class="menu-desc" id="menuHistoryDesc">0 riwayat penjualan</div>
+            </div>
+            <span class="menu-arrow">&rsaquo;</span>
           </button>
         </div>
+      </section>
+    </main>
+
+    <!-- VIEW 1: AKUN, SALDO SOL & RECLAIM -->
+    <section id="view-account" class="view">
+      <div class="card">
+        <div class="card-head">
+          <h2>Akun, Saldo SOL &amp; Reclaim</h2>
+          <button type="button" class="btn-back" data-target="view-home">&larr; Menu</button>
+        </div>
+
+        <div class="kv-row">
+          <span>Status Koneksi</span>
+          <strong id="accStatusText">Belum Konek</strong>
+        </div>
+        <div class="kv-row">
+          <span>Alamat Publik</span>
+          <code id="accPubkeyText">-</code>
+        </div>
+        <div class="kv-row">
+          <span>Saldo SOL (Alchemy RPC)</span>
+          <strong id="accSolText">0.000000 SOL</strong>
+        </div>
+
+        <div class="btn-row" style="margin-top: 12px;">
+          <button type="button" id="connectProviderBtn" class="btn-info">Konek Phantom / Solflare</button>
+          <button type="button" id="refreshBalanceBtn" class="btn-ghost">Cek Saldo</button>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="field-group">
+          <label for="burnerKeyInput">Atau Muat Private Key Burner (Base58 - Memori Tab)</label>
+          <div class="inline-form">
+            <input
+              type="password"
+              id="burnerKeyInput"
+              placeholder="Paste private key burner..."
+              autocomplete="off"
+            />
+            <button type="button" id="loadBurnerBtn" class="btn-ghost">Muat</button>
+          </div>
+          <p class="small-note">
+            Jika dimuat, tanda tangan transaksi bisa 1-click tanpa pop-up wallet. Kosongkan &amp; refresh tab untuk melepas dari memori.
+          </p>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="section-eyebrow">RECLAIM RENT SOL (AKUN TOKEN KOSONG)</div>
+        <p class="small-note">
+          Menutup akun token SPL yang saldonya 0 untuk menarik kembali deposit rent SOL.
+        </p>
+        <button type="button" id="reclaimRentBtn" class="btn-ghost" style="margin-top: 8px; width: 100%;">
+          Reclaim Rent SOL Akun Kosong
+        </button>
       </div>
-      <p class="hint" id="walletHint">
-        Gunakan wallet burner khusus tes dengan saldo kecil. Hanya di memori tab ini.
-      </p>
     </section>
 
-    <section class="card">
-      <h2>1. Parameter Scan &amp; Jual ke SOL</h2>
-      <div class="form-group">
-        <label for="mintInput">Token Mint Address (Solana)</label>
-        <input
-          type="text"
-          id="mintInput"
-          value="4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNly36rkX6R"
-          placeholder="Contoh: 4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNly36rkX6R"
-        />
-      </div>
-
-      <div class="grid-2">
-        <div class="form-group">
-          <label for="tokenAmount">Jumlah Token Dijual</label>
-          <input type="text" id="tokenAmount" value="10" />
+    <!-- VIEW 2: BUY SETTING -->
+    <section id="view-buy" class="view">
+      <div class="card">
+        <div class="card-head">
+          <h2>Buy Setting</h2>
+          <button type="button" class="btn-back" data-target="view-home">&larr; Menu</button>
         </div>
-        <div class="form-group">
-          <label for="costBasisSol">Modal Acuan (SOL)</label>
-          <input type="text" id="costBasisSol" value="0.10" />
+
+        <div class="field-group">
+          <label for="buyAmountSol">Nominal Buy (SOL)</label>
+          <input type="text" id="buyAmountSol" value="0.01" />
         </div>
-      </div>
 
-      <div class="form-group">
-        <label for="slippagePct">Slippage (%)</label>
-        <input type="text" id="slippagePct" value="1.0" />
-      </div>
-
-      <div class="form-group">
-        <label for="priorityFeeSol">Priority Fee (SOL)</label>
-        <input type="text" id="priorityFeeSol" value="0.0005" />
-      </div>
-
-      <div class="form-group">
-        <label for="minProfitSol">Target Min Net (SOL)</label>
-        <input type="text" id="minProfitSol" value="0.003" />
-      </div>
-
-      <div class="grid-2">
-        <div class="form-group">
-          <label for="scanIntervalSec">Interval Scan (Detik)</label>
-          <input type="text" id="scanIntervalSec" value="5" />
+        <div class="field-group">
+          <label for="buySlippageBps">Buy Slippage (bps &mdash; 500 = 5%, 1000 = 10%)</label>
+          <input type="text" id="buySlippageBps" value="1000" />
         </div>
-        <div class="form-group">
-          <label for="dexFeePct">Estimasi Fee DEX (%)</label>
-          <input type="text" id="dexFeePct" value="0.30" />
-        </div>
-      </div>
 
-      <div class="grid-2" style="margin-top: 12px;">
-        <button type="button" id="toggleScanBtn" class="btn-primary">Mulai Auto-Scan</button>
-        <button type="button" id="scanOnceBtn" class="btn-secondary">Scan Sekali</button>
+        <div class="field-group">
+          <label for="buyPrioritySol">Buy Priority Fee (SOL)</label>
+          <input type="text" id="buyPrioritySol" value="0.0005" />
+        </div>
+
+        <button type="button" id="saveBuySettingBtn" class="btn-info">Simpan Buy Setting</button>
       </div>
     </section>
 
-    <section class="card">
-      <div class="row-between">
-        <h2 id="calcTitle">2. Kalkulator Net Profit (Simulasi)</h2>
-        <span id="signalBadge" class="badge badge-skip">BELUM COCOK</span>
-      </div>
+    <!-- VIEW 3: SELL SETTING -->
+    <section id="view-sell" class="view">
+      <div class="card">
+        <div class="card-head">
+          <h2>Sell Setting</h2>
+          <button type="button" class="btn-back" data-target="view-home">&larr; Menu</button>
+        </div>
 
-      <div class="grid-2">
-        <div class="stat-box">
-          <span class="stat-label">Best Route (Est. SOL)</span>
-          <strong class="stat-value" id="bestRouteSol">0.000000 SOL</strong>
-          <span class="stat-sub" id="bestRouteName">-</span>
+        <div class="field-group">
+          <label for="sellPortionPct">Porsi Sell Manual (%)</label>
+          <input type="text" id="sellPortionPct" value="100" />
         </div>
-        <div class="stat-box">
-          <span class="stat-label">Alt / Ref Route (Est. SOL)</span>
-          <strong class="stat-value" id="altRouteSol">0.000000 SOL</strong>
-          <span class="stat-sub" id="altRouteName">-</span>
-        </div>
-        <div class="stat-box">
-          <span class="stat-label">Spread Antar Rute</span>
-          <strong class="stat-value" id="spreadPct">0.00%</strong>
-          <span class="stat-sub" id="spreadSol">0.000000 SOL</span>
-        </div>
-        <div class="stat-box">
-          <span class="stat-label">Estimasi Total Biaya</span>
-          <strong class="stat-value" id="totalFeeSol">0.000000 SOL</strong>
-          <span class="stat-sub">Slippage + DEX + Priority</span>
-        </div>
-      </div>
 
-      <div class="net-box">
-        <div>
-          <span class="stat-label" id="netLabel">Estimasi Net Profit (Simulasi)</span>
-          <div class="net-value" id="netProfitSol">0.000000 SOL</div>
+        <div class="field-group">
+          <label for="takeProfitPct">Target Take Profit / TP (%)</label>
+          <input type="text" id="takeProfitPct" value="50" />
         </div>
-        <div class="net-pct" id="netProfitPct">0.00%</div>
-      </div>
 
-      <button type="button" id="simSellBtn" class="btn-sell" disabled>
-        SELL TOKEN KE SOL (MODE SIMULASI)
-      </button>
-      <p class="hint" id="statusMessage">Masukkan Mint Address lalu klik Scan Sekali atau Mulai Auto-Scan.</p>
+        <div class="field-group">
+          <label for="stopLossPct">Batas Stop Loss / SL (%)</label>
+          <input type="text" id="stopLossPct" value="20" />
+        </div>
+
+        <div class="field-group">
+          <label for="sellSlippageBps">Sell Slippage (bps &mdash; 500 = 5%, 1000 = 10%)</label>
+          <input type="text" id="sellSlippageBps" value="1000" />
+        </div>
+
+        <button type="button" id="saveSellSettingBtn" class="btn-info">Simpan Sell Setting</button>
+      </div>
     </section>
 
-    <section class="card">
-      <h2>3. Log Eksekusi Sell</h2>
-      <ul id="simLogList" class="log-list">
-        <li class="log-empty">Belum ada eksekusi Sell.</li>
-      </ul>
+    <!-- VIEW 4: TOKEN AKTIF -->
+    <section id="view-active" class="view">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Token Aktif</h2>
+            <p class="small-note">
+              Tekan Refresh untuk cek harga terbaru &amp; otomatis eksekusi TP/SL jika halaman terbuka.
+            </p>
+          </div>
+          <button type="button" class="btn-back" data-target="view-home">&larr; Menu</button>
+        </div>
+
+        <div class="action-strip">
+          <button type="button" id="sellAllBtn" class="btn-danger">Jual Semua</button>
+          <button type="button" id="refreshActiveBtn" class="btn-info">Refresh</button>
+        </div>
+
+        <div id="activeTokensContainer" class="stack-list">
+          <p class="empty-msg">Belum ada token aktif. Silakan Buy dari Halaman Utama.</p>
+        </div>
+      </div>
     </section>
+
+    <!-- VIEW 5: RIWAYAT TERJUAL -->
+    <section id="view-history" class="view">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Riwayat Terjual</h2>
+            <p class="small-note">Status keluar: Manual, TP, SL, atau Jual Semua</p>
+          </div>
+          <div class="head-actions">
+            <button type="button" id="clearHistoryBtn" class="link-btn">Hapus Semua</button>
+            <button type="button" class="btn-back" data-target="view-home">&larr; Menu</button>
+          </div>
+        </div>
+
+        <div id="historyContainer" class="stack-list">
+          <p class="empty-msg">Belum ada riwayat token yang terjual.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer Status Banner -->
+    <footer class="status-banner card" id="statusBanner">
+      Siap. Konek wallet Phantom/Solflare di menu 1 atau muat burner key untuk trading asli.
+    </footer>
   </div>
 
   <script src="https://unpkg.com/@solana/web3.js@1.95.3/lib/index.iife.min.js"></script>
   <script src="app.js"></script>
 </body>
-  </html>
+</html>
