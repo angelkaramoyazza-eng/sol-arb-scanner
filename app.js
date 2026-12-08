@@ -60,24 +60,18 @@ const els = {
 let walletProvider = null;
 let connectedPubkey = null;
 let burnerKeypair = null;
-let inspectedToken = null;
 const decimalsCache = new Map();
 
-let buySetting = loadJson(STORAGE_KEYS.buy, defaultBuySetting);
-let sellSetting = loadJson(STORAGE_KEYS.sell, defaultSellSetting);
-let activeTokens = loadArrayJson(STORAGE_KEYS.active);
-let soldHistory = loadArrayJson(STORAGE_KEYS.history);
-
-function loadJson(key, fallback) {
+function loadObjStorage(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
-    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
+    return raw ? { ...fallback, ...JSON.parse(raw) } : { ...fallback };
   } catch (_) {
-    return fallback;
+    return { ...fallback };
   }
 }
 
-function loadArrayJson(key) {
+function loadArrStorage(key) {
   try {
     const raw = localStorage.getItem(key);
     const arr = raw ? JSON.parse(raw) : [];
@@ -87,11 +81,18 @@ function loadArrayJson(key) {
   }
 }
 
+let buySetting = loadObjStorage(STORAGE_KEYS.buy, defaultBuySetting);
+let sellSetting = loadObjStorage(STORAGE_KEYS.sell, defaultSellSetting);
+let activeTokens = loadArrStorage(STORAGE_KEYS.active);
+let soldHistory = loadArrStorage(STORAGE_KEYS.history);
+
 function saveState() {
-  localStorage.setItem(STORAGE_KEYS.buy, JSON.stringify(buySetting));
-  localStorage.setItem(STORAGE_KEYS.sell, JSON.stringify(sellSetting));
-  localStorage.setItem(STORAGE_KEYS.active, JSON.stringify(activeTokens));
-  localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(soldHistory));
+  try {
+    localStorage.setItem(STORAGE_KEYS.buy, JSON.stringify(buySetting));
+    localStorage.setItem(STORAGE_KEYS.sell, JSON.stringify(sellSetting));
+    localStorage.setItem(STORAGE_KEYS.active, JSON.stringify(activeTokens));
+    localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(soldHistory));
+  } catch (_) {}
 }
 
 function setStatus(msg) {
@@ -109,6 +110,7 @@ function shortAddr(addr) {
 }
 
 function switchView(targetId) {
+  if (!targetId) return;
   document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
   const target = document.getElementById(targetId);
   if (target) target.classList.add("active");
@@ -174,11 +176,10 @@ function bytesToB64(bytes) {
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin);
 }
-
 async function connectWalletProvider() {
   const prov = getProvider();
   if (!prov) {
-    setStatus("Provider wallet tidak terdeteksi. Buka URL di browser Phantom/Solflare atau muat burner key.");
+    setStatus("Provider wallet tidak terdeteksi. Muat burner key di menu 1 atau buka di browser wallet.");
     return;
   }
   try {
@@ -197,13 +198,13 @@ async function connectWalletProvider() {
 async function loadBurnerKey() {
   try {
     if (!window.solanaWeb3) throw new Error("Library solanaWeb3 belum termuat");
-    const raw = els.burnerKeyInput.value.trim();
+    const raw = (els.burnerKeyInput?.value || "").trim();
     if (!raw) throw new Error("Tempel private key burner terlebih dahulu");
 
     const secretBytes = raw.startsWith("[") ? new Uint8Array(JSON.parse(raw)) : decodeBase58(raw);
     burnerKeypair = window.solanaWeb3.Keypair.fromSecretKey(secretBytes);
     connectedPubkey = burnerKeypair.publicKey.toBase58();
-    els.burnerKeyInput.value = "";
+    if (els.burnerKeyInput) els.burnerKeyInput.value = "";
     updateAccountUI();
     await refreshSolBalance();
     setStatus(`Burner aktif di RAM (${shortAddr(connectedPubkey)}) • 1-Click siap.`);
@@ -215,29 +216,29 @@ async function loadBurnerKey() {
 function updateAccountUI() {
   const pub = getActivePublicKeyStr();
   if (!pub) {
-    els.topWalletBtn.textContent = "Belum Konek";
-    els.accStatusText.textContent = "Belum Konek";
-    els.accPubkeyText.textContent = "-";
+    if (els.topWalletBtn) els.topWalletBtn.textContent = "Belum Konek";
+    if (els.accStatusText) els.accStatusText.textContent = "Belum Konek";
+    if (els.accPubkeyText) els.accPubkeyText.textContent = "-";
     return;
   }
   const modeLabel = burnerKeypair ? "Burner (1-Click)" : "Wallet Eksternal";
-  els.topWalletBtn.textContent = shortAddr(pub);
-  els.accStatusText.textContent = `Terhubung (${modeLabel})`;
-  els.accPubkeyText.textContent = pub;
+  if (els.topWalletBtn) els.topWalletBtn.textContent = shortAddr(pub);
+  if (els.accStatusText) els.accStatusText.textContent = `Terhubung (${modeLabel})`;
+  if (els.accPubkeyText) els.accPubkeyText.textContent = pub;
 }
 
 async function refreshSolBalance() {
   const pub = getActivePublicKeyStr();
   if (!pub) {
-    els.topSolBalance.textContent = "Saldo: 0.0000 SOL";
-    els.accSolText.textContent = "0.000000 SOL";
+    if (els.topSolBalance) els.topSolBalance.textContent = "Saldo: 0.0000 SOL";
+    if (els.accSolText) els.accSolText.textContent = "0.000000 SOL";
     return;
   }
   try {
     const res = await rpcCall("getBalance", [pub]);
     const sol = (res?.value || 0) / 1e9;
-    els.topSolBalance.textContent = `Saldo: ${sol.toFixed(4)} SOL`;
-    els.accSolText.textContent = `${sol.toFixed(6)} SOL`;
+    if (els.topSolBalance) els.topSolBalance.textContent = `Saldo: ${sol.toFixed(4)} SOL`;
+    if (els.accSolText) els.accSolText.textContent = `${sol.toFixed(6)} SOL`;
   } catch (_) {
     setStatus("Gagal membaca saldo SOL dari RPC.");
   }
@@ -268,7 +269,7 @@ async function fetchJupQuote(inputMint, outputMint, rawAmount, slippageBps) {
 
 async function signAndSendSwap(quoteResponse, priorityFeeSol) {
   const pub = getActivePublicKeyStr();
-  if (!pub) throw new Error("Hubungkan wallet atau muat burner key dulu.");
+  if (!pub) throw new Error("Muat burner key di menu 1 terlebih dahulu.");
 
   const swapRes = await fetch("https://lite-api.jup.ag/swap/v1/swap", {
     method: "POST",
@@ -296,29 +297,29 @@ async function signAndSendSwap(quoteResponse, priorityFeeSol) {
 
   if (burnerKeypair) {
     vtx.sign([burnerKeypair]);
-    const sig = await rpcCall("sendTransaction", [
+    return await rpcCall("sendTransaction", [
       bytesToB64(vtx.serialize()),
       { encoding: "base64", skipPreflight: false, maxRetries: 3 },
     ]);
-    return sig;
   }
 
   const prov = walletProvider || getProvider();
   if (!prov?.signAndSendTransaction) {
-    throw new Error("Wallet tidak mendukung signAndSendTransaction.");
+    throw new Error("Burner belum dimuat & wallet eksternal tidak tersedia.");
   }
   const sent = await prov.signAndSendTransaction(vtx);
   return typeof sent === "string" ? sent : sent?.signature;
 }
 
 async function handleInfoToken() {
-  const mint = els.quickMintInput.value.trim();
+  const mint = (els.quickMintInput?.value || "").trim();
   if (!mint) {
     setStatus("Masukkan Token Mint Address terlebih dahulu.");
     return;
   }
 
-  els.tokenInfoBox.textContent = "Mengecek informasi token & quote...";
+  if (els.tokenInfoBox) els.tokenInfoBox.textContent = "Mengecek informasi token & quote...";
+  setStatus("Mengecek info token...");
   try {
     const decimals = await getDecimals(mint);
     const lamportsIn = Math.max(1000, Math.round(buySetting.amountSol * 1e9));
@@ -326,40 +327,35 @@ async function handleInfoToken() {
     const estTokens = Number(q.outAmount || 0) / Math.pow(10, decimals);
     const routeLabel = q.routePlan?.[0]?.swapInfo?.label || "Route";
 
-    inspectedToken = {
-      mint,
-      decimals,
-      estTokens,
-      routeLabel,
-      quote: q,
-    };
-
-    els.tokenInfoBox.innerHTML = `
-      <strong>Mint:</strong> <code>${shortAddr(mint)}</code> (${decimals} desimal)<br/>
-      <strong>Rute:</strong> ${routeLabel}<br/>
-      <strong>Est. Beli (${buySetting.amountSol} SOL):</strong> ~${estTokens.toLocaleString("en-US", {
-        maximumFractionDigits: 4,
-      })} token
-    `;
+    if (els.tokenInfoBox) {
+      els.tokenInfoBox.innerHTML = `
+        <strong>Mint:</strong> <code>${shortAddr(mint)}</code> (${decimals} desimal)<br/>
+        <strong>Rute:</strong> ${routeLabel}<br/>
+        <strong>Est. Beli (${buySetting.amountSol} SOL):</strong> ~${estTokens.toLocaleString("en-US", {
+          maximumFractionDigits: 4,
+        })} token
+      `;
+    }
     setStatus(`Info token ditemukan via ${routeLabel}.`);
   } catch (err) {
-    inspectedToken = { mint, decimals: 6, estTokens: 0, routeLabel: "Bonding/Direct", quote: null };
-    els.tokenInfoBox.innerHTML = `
-      <strong>Mint:</strong> <code>${shortAddr(mint)}</code><br/>
-      Quote Jupiter belum tersedia (token mungkin baru di bonding curve Pump.fun atau likuiditas belum terindeks).
-    `;
+    if (els.tokenInfoBox) {
+      els.tokenInfoBox.innerHTML = `
+        <strong>Mint:</strong> <code>${shortAddr(mint)}</code><br/>
+        Quote belum tersedia di Jupiter (cek apakah token sudah bermigrasi ke PumpSwap/DEX atau masih di bonding curve).
+      `;
+    }
     setStatus(`Info token: ${err?.message || "quote belum tersedia"}`);
   }
 }
 
 async function handleQuickBuy() {
-  const mint = els.quickMintInput.value.trim();
+  const mint = (els.quickMintInput?.value || "").trim();
   if (!mint) {
     setStatus("Isi Token Mint Address sebelum Buy.");
     return;
   }
   try {
-    els.quickBuyBtn.disabled = true;
+    if (els.quickBuyBtn) els.quickBuyBtn.disabled = true;
     setStatus("Memproses BUY token...");
 
     const decimals = await getDecimals(mint);
@@ -385,10 +381,11 @@ async function handleQuickBuy() {
   } catch (err) {
     setStatus(`Gagal BUY: ${err?.message || "error"}`);
   } finally {
-    els.quickBuyBtn.disabled = false;
+    if (els.quickBuyBtn) els.quickBuyBtn.disabled = false;
   }
-      }
-      async function executeSellPosition(pos, reason = "Manual") {
+}
+
+async function executeSellPosition(pos, reason = "Manual") {
   const portion = Math.max(1, Math.min(100, sellSetting.portionPct)) / 100;
   const sellQty = pos.amountTokens * portion;
   const rawSell = Math.max(1, Math.floor(sellQty * Math.pow(10, pos.decimals)));
@@ -428,7 +425,7 @@ async function handleSellAll() {
     return;
   }
   try {
-    els.sellAllBtn.disabled = true;
+    if (els.sellAllBtn) els.sellAllBtn.disabled = true;
     for (const pos of [...activeTokens]) {
       await executeSellPosition(pos, "Jual Semua");
     }
@@ -436,13 +433,14 @@ async function handleSellAll() {
   } catch (err) {
     setStatus(`Gagal Jual Semua: ${err?.message || "error"}`);
   } finally {
-    els.sellAllBtn.disabled = false;
+    if (els.sellAllBtn) els.sellAllBtn.disabled = false;
   }
 }
 
 async function handleRefreshActive() {
   if (!activeTokens.length) {
     renderActiveTokens();
+    setStatus("Belum ada token aktif.");
     return;
   }
   setStatus("Mengecek harga terbaru & kondisi TP/SL...");
@@ -470,7 +468,7 @@ async function handleRefreshActive() {
 async function handleReclaimRent() {
   const pubStr = getActivePublicKeyStr();
   if (!pubStr) {
-    setStatus("Konek wallet atau muat burner key dulu untuk Reclaim.");
+    setStatus("Muat burner key di menu 1 dulu untuk Reclaim.");
     return;
   }
   if (!window.solanaWeb3) {
@@ -502,16 +500,17 @@ async function handleReclaimRent() {
 
     for (const acc of emptyAccounts.slice(0, 8)) {
       const accPk = new PublicKey(acc.pubkey);
-      const ix = new TransactionInstruction({
-        programId: tokenProgPk,
-        keys: [
-          { pubkey: accPk, isSigner: false, isWritable: true },
-          { pubkey: ownerPk, isSigner: false, isWritable: true },
-          { pubkey: ownerPk, isSigner: true, isWritable: false },
-        ],
-        data: new Uint8Array([9]),
-      });
-      tx.add(ix);
+      tx.add(
+        new TransactionInstruction({
+          programId: tokenProgPk,
+          keys: [
+            { pubkey: accPk, isSigner: false, isWritable: true },
+            { pubkey: ownerPk, isSigner: false, isWritable: true },
+            { pubkey: ownerPk, isSigner: true, isWritable: false },
+          ],
+          data: new Uint8Array([9]),
+        })
+      );
     }
 
     const latest = await rpcCall("getLatestBlockhash", [{ commitment: "finalized" }]);
@@ -539,6 +538,7 @@ async function handleReclaimRent() {
 }
 
 function renderActiveTokens() {
+  if (!els.activeTokensContainer) return;
   if (!activeTokens.length) {
     els.activeTokensContainer.innerHTML =
       '<p class="empty-msg">Belum ada token aktif. Silakan Buy dari Halaman Utama.</p>';
@@ -595,6 +595,7 @@ function renderActiveTokens() {
 }
 
 function renderHistory() {
+  if (!els.historyContainer) return;
   if (!soldHistory.length) {
     els.historyContainer.innerHTML =
       '<p class="empty-msg">Belum ada riwayat token yang terjual.</p>';
@@ -619,57 +620,57 @@ function renderHistory() {
 }
 
 function renderMenuCounts() {
-  els.menuActiveDesc.textContent = `${activeTokens.length} token sedang dipegang`;
-  els.menuHistoryDesc.textContent = `${soldHistory.length} riwayat penjualan`;
+  if (els.menuActiveDesc) els.menuActiveDesc.textContent = `${activeTokens.length} token sedang dipegang`;
+  if (els.menuHistoryDesc) els.menuHistoryDesc.textContent = `${soldHistory.length} riwayat penjualan`;
 }
 
 function hydrateInputs() {
-  els.buyAmountSol.value = buySetting.amountSol;
-  els.buySlippageBps.value = buySetting.slippageBps;
-  els.buyPrioritySol.value = buySetting.prioritySol;
+  if (els.buyAmountSol) els.buyAmountSol.value = buySetting.amountSol;
+  if (els.buySlippageBps) els.buySlippageBps.value = buySetting.slippageBps;
+  if (els.buyPrioritySol) els.buyPrioritySol.value = buySetting.prioritySol;
 
-  els.sellPortionPct.value = sellSetting.portionPct;
-  els.takeProfitPct.value = sellSetting.tpPct;
-  els.stopLossPct.value = sellSetting.slPct;
-  els.sellSlippageBps.value = sellSetting.slippageBps;
+  if (els.sellPortionPct) els.sellPortionPct.value = sellSetting.portionPct;
+  if (els.takeProfitPct) els.takeProfitPct.value = sellSetting.tpPct;
+  if (els.stopLossPct) els.stopLossPct.value = sellSetting.slPct;
+  if (els.sellSlippageBps) els.sellSlippageBps.value = sellSetting.slippageBps;
 }
 
 document.querySelectorAll("[data-target]").forEach((el) => {
   el.addEventListener("click", () => switchView(el.dataset.target));
 });
 
-els.topWalletBtn.addEventListener("click", () => switchView("view-account"));
-els.connectProviderBtn.addEventListener("click", connectWalletProvider);
-els.refreshBalanceBtn.addEventListener("click", refreshSolBalance);
-els.loadBurnerBtn.addEventListener("click", loadBurnerKey);
-els.reclaimRentBtn.addEventListener("click", handleReclaimRent);
-els.infoTokenBtn.addEventListener("click", handleInfoToken);
-els.quickBuyBtn.addEventListener("click", handleQuickBuy);
+els.topWalletBtn?.addEventListener("click", () => switchView("view-account"));
+els.connectProviderBtn?.addEventListener("click", connectWalletProvider);
+els.refreshBalanceBtn?.addEventListener("click", refreshSolBalance);
+els.loadBurnerBtn?.addEventListener("click", loadBurnerKey);
+els.reclaimRentBtn?.addEventListener("click", handleReclaimRent);
+els.infoTokenBtn?.addEventListener("click", handleInfoToken);
+els.quickBuyBtn?.addEventListener("click", handleQuickBuy);
 
-els.saveBuySettingBtn.addEventListener("click", () => {
+els.saveBuySettingBtn?.addEventListener("click", () => {
   buySetting = {
-    amountSol: Math.max(0.0001, parseNum(els.buyAmountSol.value, 0.01)),
-    slippageBps: Math.max(10, Math.min(10000, Math.round(parseNum(els.buySlippageBps.value, 1000)))),
-    prioritySol: Math.max(0, parseNum(els.buyPrioritySol.value, 0.0005)),
+    amountSol: Math.max(0.0001, parseNum(els.buyAmountSol?.value, 0.01)),
+    slippageBps: Math.max(10, Math.min(10000, Math.round(parseNum(els.buySlippageBps?.value, 1000)))),
+    prioritySol: Math.max(0, parseNum(els.buyPrioritySol?.value, 0.0005)),
   };
   saveState();
   setStatus("Buy Setting tersimpan.");
 });
 
-els.saveSellSettingBtn.addEventListener("click", () => {
+els.saveSellSettingBtn?.addEventListener("click", () => {
   sellSetting = {
-    portionPct: Math.max(1, Math.min(100, parseNum(els.sellPortionPct.value, 100))),
-    tpPct: Math.max(1, parseNum(els.takeProfitPct.value, 50)),
-    slPct: Math.max(1, parseNum(els.stopLossPct.value, 20)),
-    slippageBps: Math.max(10, Math.min(10000, Math.round(parseNum(els.sellSlippageBps.value, 1000)))),
+    portionPct: Math.max(1, Math.min(100, parseNum(els.sellPortionPct?.value, 100))),
+    tpPct: Math.max(1, parseNum(els.takeProfitPct?.value, 50)),
+    slPct: Math.max(1, parseNum(els.stopLossPct?.value, 20)),
+    slippageBps: Math.max(10, Math.min(10000, Math.round(parseNum(els.sellSlippageBps?.value, 1000)))),
   };
   saveState();
   setStatus("Sell Setting tersimpan.");
 });
 
-els.sellAllBtn.addEventListener("click", handleSellAll);
-els.refreshActiveBtn.addEventListener("click", handleRefreshActive);
-els.clearHistoryBtn.addEventListener("click", () => {
+els.sellAllBtn?.addEventListener("click", handleSellAll);
+els.refreshActiveBtn?.addEventListener("click", handleRefreshActive);
+els.clearHistoryBtn?.addEventListener("click", () => {
   soldHistory = [];
   saveState();
   renderHistory();
@@ -680,3 +681,4 @@ els.clearHistoryBtn.addEventListener("click", () => {
 hydrateInputs();
 renderMenuCounts();
 updateAccountUI();
+setStatus("Siap. Buka menu 1 untuk muat burner key (1-Click tanpa pop-up).");
